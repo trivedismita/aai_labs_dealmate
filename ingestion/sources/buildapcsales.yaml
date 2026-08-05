@@ -1,0 +1,9 @@
+name: buildapcsales
+type: atom
+url: https://www.reddit.com/r/buildapcsales/.rss
+enabled: true
+poll_interval_seconds: 600
+dedupe_key: guid
+category_hints: [pc-parts, electronics]
+trust_tier: community_vetted
+notes: Deal data in title convention "[Category] Item - $Price @ Merchant"

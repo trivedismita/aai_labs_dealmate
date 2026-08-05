@@ -1,0 +1,8 @@
+name: hip2save
+type: rss
+url: https://hip2save.com/feed/
+enabled: true
+poll_interval_seconds: 1800
+dedupe_key: guid
+category_hints: [grocery, home, fashion]
+trust_tier: editorial

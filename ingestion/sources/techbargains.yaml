@@ -1,0 +1,8 @@
+name: techbargains
+type: rss
+url: https://feeds.feedburner.com/techbargains
+enabled: true
+poll_interval_seconds: 1800
+dedupe_key: guid
+category_hints: [electronics]
+trust_tier: editorial

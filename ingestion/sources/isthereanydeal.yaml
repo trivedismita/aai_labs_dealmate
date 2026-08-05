@@ -1,0 +1,9 @@
+name: isthereanydeal
+type: rss
+url: https://isthereanydeal.com/feeds/US/USD/deals.rss
+enabled: true
+poll_interval_seconds: 900
+dedupe_key: guid
+category_hints: [games]
+trust_tier: merchant
+notes: Price + discount% + store in summary; natural fit for price-history features

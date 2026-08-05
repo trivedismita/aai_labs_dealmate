@@ -61,3 +61,4 @@ docker compose up --build  # pgvector + backend:8000 + frontend:3000
 ```
 
 See README.md for layout, API §6 contract, and links.
+

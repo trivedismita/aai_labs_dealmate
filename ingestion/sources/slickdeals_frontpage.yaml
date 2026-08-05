@@ -1,0 +1,9 @@
+name: slickdeals_frontpage
+type: rss
+url: https://slickdeals.net/newsearch.php?mode=frontpage&searcharea=deals&searchin=first&rss=1
+enabled: true
+poll_interval_seconds: 300
+dedupe_key: guid
+category_hints: [cross-category]
+trust_tier: community_vetted
+notes: Frontpage rotates continuously; 5-min polling accumulates ~300-500 unique deals/day after dedupe

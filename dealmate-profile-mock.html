@@ -1,0 +1,288 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1"/>
+<meta name="theme-color" content="#0866ff"/>
+<title>Dealmate — Profile & Onboarding Mock (MVP)</title>
+<!-- PWA manifest removed for file:// compat; add back for production -->
+<style>
+  :root{--blue:#0866ff;--blue-dark:#075ce5;--bg:#f0f2f5;--card:#fff;--text:#050505;--muted:#65676b;--border:#dddfe2;--green:#31a24c;--red:#e41e3f;--yellow:#f5a623;--radius:12px}
+  *{box-sizing:border-box} body{margin:0;font-family:SF Pro Text,Helvetica,Arial,sans-serif;background:var(--bg);color:var(--text);line-height:1.4}
+  a{color:var(--blue);text-decoration:none} a:focus,button:focus,input:focus,select:focus{outline:2px solid var(--blue);outline-offset:2px}
+  header{position:sticky;top:0;z-index:10;background:var(--card);border-bottom:1px solid var(--border);padding:10px 16px;display:flex;align-items:center;gap:12px}
+  header h1{font-size:18px;margin:0} header .badge{background:var(--blue);color:white;padding:2px 8px;border-radius:999px;font-size:12px}
+  nav{display:flex;gap:6px;flex-wrap:wrap;margin-left:auto}
+  nav button{border:1px solid var(--border);background:var(--card);padding:6px 12px;border-radius:999px;cursor:pointer;font-size:13px}
+  nav button.active{background:var(--blue);color:#fff;border-color:var(--blue)}
+  .wrap{max-width:1100px;margin:18px auto;padding:0 16px;display:grid;grid-template-columns:1fr 360px;gap:16px}
+  @media(max-width:900px){.wrap{grid-template-columns:1fr}}
+  .card{background:var(--card);border:1px solid var(--border);border-radius:var(--radius);padding:16px;box-shadow:0 1px 2px rgba(0,0,0,.08)}
+  .card h2{margin:0 0 8px;font-size:16px} .muted{color:var(--muted);font-size:13px} .small{font-size:12px}
+  .field{margin:10px 0} .field label{font-size:13px;font-weight:600;display:block;margin-bottom:4px}
+  .field input,.field select{width:100%;padding:10px 12px;border:1px solid var(--border);border-radius:8px;font-size:14px;background:#fff}
+  .field input.invalid{border-color:var(--red);background:#fff1f2}
+  .error{color:var(--red);font-size:12px;margin-top:4px} .success{color:var(--green);font-size:12px}
+  .btn{border:none;background:var(--blue);color:#fff;padding:10px 16px;border-radius:8px;font-weight:600;cursor:pointer;font-size:14px}
+  .btn.secondary{background:#e4e6eb;color:var(--text)} .btn:disabled{opacity:.5;cursor:not-allowed} .btn.block{width:100%}
+  .chips{display:flex;flex-wrap:wrap;gap:8px}
+  .chip{border:1px solid var(--border);background:#fff;padding:6px 12px;border-radius:999px;font-size:13px;cursor:pointer;user-select:none}
+  .chip.selected{background:var(--blue);color:#fff;border-color:var(--blue)} .chip:focus{outline:2px solid var(--blue)}
+  .slider-row{display:flex;gap:8px;align-items:center}
+  .progress{height:6px;background:#e4e6eb;border-radius:999px;overflow:hidden} .progress span{display:block;height:100%;background:var(--blue);transition:width .3s}
+  .skeleton{background:linear-gradient(90deg,#eee 25%,#f5f5f5 50%,#eee 75%);background-size:200% 100%;animation:shimmer 1.2s infinite;height:14px;border-radius:6px}
+  @keyframes shimmer{0%{background-position:200% 0}100%{background-position:-200% 0}}
+  .toast{position:fixed;bottom:16px;left:50%;transform:translateX(-50%);background:#333;color:#fff;padding:10px 16px;border-radius:999px;font-size:13px;display:none;z-index:20}
+  .deal{border:1px solid var(--border);border-radius:10px;padding:12px;display:flex;gap:12px;background:#fff}
+  .deal img{width:72px;height:72px;border-radius:8px;background:#e4e6eb;object-fit:cover}
+  .why{display:inline-flex;gap:4px;flex-wrap:wrap;margin-top:6px}
+  .why span{font-size:11px;background:#e7f3ff;color:var(--blue);padding:2px 6px;border-radius:999px}
+  .state-box{border:1px dashed var(--border);border-radius:10px;padding:16px;text-align:center;background:#fcfcfc}
+  .hide{display:none}
+  .pill{font-size:11px;padding:2px 6px;border-radius:999px;border:1px solid var(--border);background:#fff}
+  .pill.active{background:#e7f3ff;border-color:var(--blue);color:var(--blue)}
+</style>
+</head>
+<body>
+<header>
+  <div style="width:36px;height:36px;background:var(--blue);color:#fff;display:grid;place-items:center;border-radius:8px;font-weight:700">D</div>
+  <h1>Dealmate</h1><span class="badge">MVP • Profile Spec Mock</span>
+  <nav aria-label="Surfaces">
+    <button class="active" data-view="signup">Signup</button>
+    <button data-view="onboarding">Onboarding</button>
+    <button data-view="profile">Profile</button>
+    <button data-view="alerts">Alerts</button>
+    <button data-view="settings">Digest</button>
+    <button data-view="states">States</button>
+  </nav>
+</header>
+
+<div class="wrap">
+  <main id="main">
+    <!-- SIGNUP -->
+    <section data-panel="signup" class="card">
+      <h2>Create account</h2>
+      <p class="muted">Secure sign-up with email and password — no Gmail access needed. <span class="small">Try duplicate: test@meta.com</span></p>
+      <div class="field"><label for="su-email">Email</label><input id="su-email" type="email" placeholder="you@example.com" autocomplete="email" aria-describedby="su-email-err"><div id="su-email-err" class="error hide" role="alert"></div></div>
+      <div class="field"><label for="su-pw">Password (8+ chars)</label><input id="su-pw" type="password" placeholder="••••••••"><div id="su-pw-err" class="error hide"></div></div>
+      <div class="field"><label for="su-cpw">Confirm password</label><input id="su-cpw" type="password" placeholder="••••••••"><div id="su-cpw-err" class="error hide"></div></div>
+      <div class="field"><label for="su-name">Display name (optional)</label><input id="su-name" placeholder="Smita"></div>
+      <button class="btn block" id="su-submit">Create account</button>
+      <div id="su-state" class="small muted" style="margin-top:8px" aria-live="polite"></div>
+      <p class="small muted" style="margin-top:12px"><a href="#" onclick="switchView('onboarding');return false;">Already have account? Log in</a> · <a href="#" onclick="showToast('Reset email sent (mock)');return false;">Forgot password</a></p>
+      <div class="state-box" style="margin-top:12px"><b>Validation</b> inline · <b>Loading</b> spinner on submit · <b>Duplicate</b> error · <b>Success</b> → onboarding. State persisted on refresh (localStorage).</div>
+    </section>
+
+    <!-- ONBOARDING -->
+    <section data-panel="onboarding" class="card hide">
+      <h2>Tell us what you love — 90s</h2>
+      <p class="muted">Powers cosine retrieval. Require ≥3 categories OR 1 category + price before Create. <span class="small">Skip shows empty feed + CTA (skippable)</span></p>
+      <div class="progress" aria-hidden="true"><span id="ob-progress" style="width:33%"></span></div>
+      <p class="small muted">Step <span id="ob-step">1</span> of 3</p>
+
+      <div id="ob-1">
+        <div class="field"><label>Step 1 — Categories (multi-select)</label>
+          <div class="chips" id="cat-chips" role="group" aria-label="Categories">
+            <button class="chip" data-cat="electronics">Electronics</button><button class="chip" data-cat="home">Home</button><button class="chip" data-cat="fashion">Fashion</button><button class="chip" data-cat="beauty">Beauty</button><button class="chip" data-cat="grocery">Grocery</button><button class="chip" data-cat="sports">Sports</button><button class="chip" data-cat="toys">Toys</button><button class="chip" data-cat="travel">Travel</button>
+          </div>
+        </div>
+        <div class="field"><label for="attr">Attributes (typeahead, from deal enum)</label><input id="attr" placeholder="e.g. wireless, OLED, organic"><div class="chips" id="attr-chips" style="margin-top:8px"></div><div class="small muted">Selected attributes show as chips. Example: try "wireless" then Enter</div></div>
+      </div>
+
+      <div id="ob-2" class="hide">
+        <div class="field"><label>Step 2 — Budget & Merchants</label>
+          <div class="slider-row"><input id="price-min" type="number" placeholder="Min" style="flex:1"><span>—</span><input id="price-max" type="number" placeholder="Max e.g. 800" style="flex:1"><select id="price-cur" style="width:110px"><option>USD</option><option>EUR</option><option>INR</option></select></div>
+          <div class="small error hide" id="price-err">If you set a price, currency is required and max ≥ min</div>
+        </div>
+        <div class="field"><label>Budget preference</label>
+          <div class="chips" id="budget-chips"><button class="chip" data-budget="budget">Budget</button><button class="chip" data-budget="mid">Mid</button><button class="chip" data-budget="premium">Premium</button></div>
+        </div>
+        <div class="field"><label>Merchants (allowlist — shared with Madhuri)</label>
+          <div class="chips" id="merchant-chips"><button class="chip" data-m="amazon">Amazon</button><button class="chip" data-m="bestbuy">Best Buy</button><button class="chip" data-m="walmart">Walmart</button><button class="chip" data-m="target">Target</button><button class="chip" data-m="homedepot">Home Depot</button></div>
+        </div>
+      </div>
+
+      <div id="ob-3" class="hide">
+        <div class="field"><label><input type="checkbox" id="digest-opt" checked> Weekly digest — top-N personal deals</label>
+          <div style="display:flex;gap:8px;margin-top:6px"><select id="tz" style="flex:1"><option>America/Los_Angeles (auto)</option><option>America/New_York</option><option>Asia/Kolkata</option><option>Europe/London</option></select><span class="pill active">Duplicate-send protected</span></div>
+          <div class="small muted">One-click unsubscribe via token — no login required</div>
+        </div>
+        <div class="field"><label>Preview — why-for-you (no model jargon)</label>
+          <div id="preview-deals"></div>
+          <div class="small muted">After Create, `PUT /v1/users/me/taste` → Kimi K3 `taste_vector` → `GET /feed` returns `why_for_you: {matched_categories, matched_attributes, budget_match}`</div>
+        </div>
+      </div>
+
+      <div style="display:flex;gap:8px;margin-top:12px">
+        <button class="btn secondary" id="ob-back" disabled>Back</button>
+        <button class="btn secondary" id="ob-skip">Skip for now</button>
+        <button class="btn" id="ob-next" style="margin-left:auto">Next</button>
+        <button class="btn hide" id="ob-create">Create taste profile</button>
+      </div>
+      <div id="ob-state" class="small muted" aria-live="polite" style="margin-top:8px"></div>
+    </section>
+
+    <!-- PROFILE -->
+    <section data-panel="profile" class="card hide">
+      <h2>Your profile — editable</h2>
+      <div class="field"><label>Display name</label><input id="pf-name" value="Smita Trivedi"></div>
+      <div class="field"><label>Email (read-only)</label><input value="trivedismita@meta.com" disabled></div>
+      <div class="field"><label>Taste — categories</label><div class="chips" id="pf-cats"><button class="chip selected">Electronics</button><button class="chip selected">Home</button><button class="chip">Fashion</button><button class="chip">Sports</button></div></div>
+      <div class="field"><label>Taste — attributes</label><div class="chips"><span class="chip selected">wireless</span><span class="chip selected">OLED</span><span class="chip">organic</span></div>
+        <div class="small muted">Edit chips inline → `PUT /v1/users/me/taste` → vector recomputed. Failed save shows retry, not loss.</div>
+      </div>
+      <div class="field"><label>Price & merchants</label><div class="slider-row"><input value="0" style="flex:1"><span>—</span><input value="800" style="flex:1"><select style="width:110px"><option>USD</option></select></div></div>
+      <button class="btn" onclick="showToast('Taste saved → vector recomputed (mock)')">Save changes</button> <span class="small success">Visible focus + keyboard nav + aria-live on save</span>
+      <div class="state-box" style="margin-top:12px">Skeleton on load · Empty: "Complete profile" CTA · Validation: currency required if price set</div>
+    </section>
+
+    <!-- ALERTS -->
+    <section data-panel="alerts" class="card hide">
+      <h2>Price-drop alerts</h2>
+      <p class="muted">MVP: alerts match <b>newly submitted deals only</b> (no continuous crawl). NL parse editable before save.</p>
+      <div class="field"><label for="nl">New alert — natural language</label><input id="nl" placeholder='Try: 65-inch OLED under $800'><div class="small muted">Press Parse</div></div>
+      <button class="btn" id="parse-btn">Parse</button>
+      <div id="parse-preview" class="card hide" style="margin-top:10px;background:#f7f8fa">
+        <b>Parsed preview — edit before create</b>
+        <div class="field"><label>Category</label><select id="p-cat"><option>TVs</option><option>Electronics</option><option>Home</option></select></div>
+        <div class="field"><label>Attributes</label><input id="p-attr" value="OLED, 65-inch"></div>
+        <div class="field"><label>Max price + currency</label><div class="slider-row"><input id="p-max" value="800" style="flex:1"><select id="p-cur" style="width:110px"><option>USD</option><option>EUR</option></select></div></div>
+        <button class="btn" id="create-alert">Confirm & create alert</button> <span class="small muted">→ POST /v1/alerts/confirm</span>
+      </div>
+      <div style="margin-top:12px">
+        <h3 style="font-size:14px;margin:0 0 6px">Your alerts</h3>
+        <div id="alerts-list">
+          <div class="deal" style="align-items:center"><div style="flex:1"><b>65-inch OLED under $800</b><div class="small muted">Parsed: TVs · OLED · 65-inch · ≤$800 USD · <span class="pill active">active</span></div></div><button class="btn secondary small" onclick="this.closest('.deal').querySelector('.pill').textContent='paused';showToast('Paused')">Pause</button><button class="btn secondary small" onclick="this.closest('.deal').remove();showToast('Deleted')">Delete</button></div>
+        </div>
+        <div id="alerts-empty" class="state-box hide">No alerts yet — try "laptops under $800"</div>
+      </div>
+    </section>
+
+    <!-- SETTINGS / DIGEST -->
+    <section data-panel="settings" class="card hide">
+      <h2>Digest & settings</h2>
+      <div class="field"><label><input type="checkbox" id="set-opt" checked> Weekly digest enabled</label>
+        <select id="set-tz" style="margin-top:6px"><option>America/Los_Angeles</option><option>Asia/Kolkata</option></select>
+        <div class="small muted" style="margin-top:4px">Last sent: — · Duplicate-send protected (idempotency: user_id+week)</div>
+      </div>
+      <div class="field"><label>Unsubscribe</label><div class="small muted">Token link: <code>/v1/digest/unsubscribe?token=••••</code> — works without login, idempotent. Preview: <a href="#" onclick="showToast('Unsubscribed (mock) — opted_in=false');return false;">Unsubscribe</a></div></div>
+      <div class="field"><label>Danger</label><button class="btn secondary" onclick="showToast('Delete account — confirm required')">Delete account</button></div>
+      <div class="state-box">Loading skeleton · Failure+retry · Success toast via aria-live</div>
+    </section>
+
+    <!-- STATES -->
+    <section data-panel="states" class="card hide">
+      <h2>Cross-cutting states — required for every workflow</h2>
+      <p class="muted">Per Aug 3 review: do not add features until these work end-to-end.</p>
+      <div style="display:grid;gap:10px">
+        <div class="card" style="background:#f7f8fa"><b>Loading / Skeleton</b><div class="skeleton" style="margin-top:8px"></div><div class="skeleton" style="margin-top:6px;width:60%"></div></div>
+        <div class="state-box"><b>Empty</b><div class="muted">Complete your taste profile to see deals for you</div><button class="btn" style="margin-top:8px" onclick="switchView('onboarding')">Complete profile</button></div>
+        <div class="state-box" style="border-color:var(--red)"><b>Error + Retry</b><div class="small muted">Failed to save taste — network error</div><button class="btn secondary" onclick="showToast('Retried')">Retry</button></div>
+        <div class="state-box"><b>No results</b><div class="muted">No deals match your filters — try widening price or adding categories</div></div>
+        <div class="state-box"><b>Validation</b><div class="small error">Currency required if you set a price. Max must be ≥ min.</div></div>
+      </div>
+    </section>
+  </main>
+
+  <aside id="aside-feed">
+    <div class="card hide" id="feed-preview-aside">
+      <h2>Feed preview — why-for-you</h2>
+      <p class="small muted">Uses `taste_profile` overlap, never "cosine top-200" in UI.</p>
+      <div id="feed-preview" style="display:grid;gap:10px">
+        <div class="deal"><img alt=""><div><b>LG OLED 65" — $749</b><div class="small muted">Best Buy · Expiry confidence: high · Historic low $699</div><div class="why"><span>TVs</span><span>OLED</span><span>Under $800</span></div><div style="margin-top:6px;display:flex;gap:6px"><button class="btn secondary small" onclick="showToast('Saved → event logged')">Save</button><button class="btn secondary small" onclick="showToast('Hidden → vector nudged')">Hide</button><button class="btn secondary small">Vote</button></div></div></div>
+        <div class="deal"><img alt=""><div><b>Wireless Headphones — $89</b><div class="small muted">Amazon · Merchant trust 0.9 · Votes 42</div><div class="why"><span>Electronics</span><span>wireless</span><span>Budget</span></div></div></div>
+      </div>
+      <div class="small muted" style="margin-top:8px">Save/hide → `POST /v1/events` → taste_vector nudged (batch).</div>
+    </div>
+    <div class="card" style="margin-top:16px">
+      <h2>Spec quick links</h2>
+      <ul class="small" style="padding-left:18px;margin:6px 0">
+        <li>File: <code>/data/repos/Dealmate_Profile_Spec.md</code></li>
+        <li>API: <code>PUT /v1/users/me/taste</code></li>
+        <li>Tokens: Meta blue #0866ff, PWA manifest</li>
+        <li>A11y: keyboard, focus ring, aria-live toasts</li>
+      </ul>
+      <button class="btn secondary block" onclick="window.print()">Print / Save PDF</button>
+    </div>
+    <div class="card small muted" style="margin-top:16px">
+      <b>Copy help:</b> If you cannot open, run <code>cat /data/repos/dealmate-profile-mock.html</code> and copy, or open via VS Code File→Open.
+    </div>
+  </aside>
+</div>
+
+<div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+<script>
+const $ = s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
+function showToast(m){const t=$('#toast');t.textContent=m;t.style.display='block';setTimeout(()=>t.style.display='none',2000)}
+function switchView(v){$$('nav button').forEach(b=>b.classList.toggle('active',b.dataset.view===v));$$('[data-panel]').forEach(p=>p.classList.toggle('hide',p.dataset.panel!==v));const feedCard=document.getElementById('feed-preview-aside');if(feedCard) feedCard.classList.toggle('hide', v==='signup');window.scrollTo(0,0)}
+$$('nav button').forEach(b=>b.addEventListener('click',()=>switchView(b.dataset.view)));
+
+// Signup validation
+$('#su-submit').addEventListener('click',()=>{
+  let ok=true;
+  const email=$('#su-email').value.trim(), pw=$('#su-pw').value, cpw=$('#su-cpw').value;
+  const e1=$('#su-email-err'), e2=$('#su-pw-err'), e3=$('#su-cpw-err');
+  [e1,e2,e3].forEach(e=>{e.textContent='';e.classList.add('hide')});
+  if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)){e1.textContent='Enter a valid email';e1.classList.remove('hide');ok=false;$('#su-email').classList.add('invalid')} else $('#su-email').classList.remove('invalid');
+  if(email==='test@meta.com'){e1.textContent='Email already registered (duplicate)';e1.classList.remove('hide');ok=false}
+  if(pw.length<8){e2.textContent='Password must be 8+ chars';e2.classList.remove('hide');ok=false}
+  if(pw!==cpw){e3.textContent='Passwords do not match';e3.classList.remove('hide');ok=false}
+  const s=$('#su-state');
+  if(!ok){s.textContent='Fix errors above';return}
+  s.textContent='Creating...'; setTimeout(()=>{s.innerHTML='<span class="success">Account created ✓ → proceed to onboarding</span>';showToast('Account created');},600);
+});
+
+// Onboarding
+let step=1; const total=3;
+function renderOB(){
+  $('#ob-step').textContent=step; $('#ob-progress').style.width=(step/total*100)+'%';
+  $('#ob-1').classList.toggle('hide',step!==1); $('#ob-2').classList.toggle('hide',step!==2); $('#ob-3').classList.toggle('hide',step!==3);
+  $('#ob-back').disabled=step===1; $('#ob-next').classList.toggle('hide',step===3); $('#ob-create').classList.toggle('hide',step!==3);
+  // validation for next
+  const catSel=$$('#cat-chips .chip.selected').length, hasPrice=$('#price-max').value.trim()!==''||$('#price-min').value.trim()!=='';
+  const canNext = step!==1 || catSel>=3 || (catSel>=1 && hasPrice);
+  $('#ob-next').disabled= step===1 && !canNext;
+  if(step===2){ const min=parseFloat($('#price-min').value), max=parseFloat($('#price-max').value); let err=false; if((!isNaN(min)||!isNaN(max)) && isNaN(parseFloat($('#price-max').value))){} if((!isNaN(min)||!isNaN(max))){ if($('#price-cur').value==='' ) err=true; if(!isNaN(min)&&!isNaN(max)&&max<min) err=true; } $('#price-err').classList.toggle('hide',!err); }
+  if(step===3) renderPreview();
+}
+$$('#cat-chips .chip').forEach(c=>c.addEventListener('click',()=>{c.classList.toggle('selected');renderOB()}));
+$$('#budget-chips .chip').forEach(c=>c.addEventListener('click',()=>{$$('#budget-chips .chip').forEach(x=>x.classList.remove('selected'));c.classList.add('selected')}));
+$$('#merchant-chips .chip').forEach(c=>c.addEventListener('click',()=>c.classList.toggle('selected')));
+$('#attr').addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target.value.trim()){const v=e.target.value.trim();const el=document.createElement('span');el.className='chip selected';el.textContent=v;el.onclick=()=>el.remove();$('#attr-chips').appendChild(el);e.target.value='';}});
+$('#ob-next').addEventListener('click',()=>{if(step<3){step++;renderOB()}});
+$('#ob-back').addEventListener('click',()=>{if(step>1){step--;renderOB()}});
+$('#ob-skip').addEventListener('click',()=>{showToast('Skipped — empty feed with CTA (mock)'); switchView('states')});
+$('#ob-create').addEventListener('click',()=>{const btn=$('#ob-create');btn.textContent='Creating...';btn.disabled=true;setTimeout(()=>{btn.textContent='Create taste profile';btn.disabled=false;$('#ob-state').innerHTML='<span class="success">Taste saved → vector recomputed ✓</span>';showToast('Taste profile created');},700)});
+$('#price-min,#price-max').forEach?null: ['#price-min','#price-max'].forEach(id=>$(id).addEventListener('input',renderOB));
+$('#price-min').addEventListener('input',renderOB);$('#price-max').addEventListener('input',renderOB);
+function renderPreview(){
+  const cats=$$('#cat-chips .chip.selected').map(c=>c.textContent);
+  const merchants=$$('#merchant-chips .chip.selected').map(c=>c.textContent);
+  const max=$('#price-max').value||'800', cur=$('#price-cur').value||'USD';
+  const html = cats.length? `<div class="deal"><img alt=""><div><b>Preview: ${cats[0]} deal — $${max}</b><div class="small muted">${merchants[0]||'Best Buy'} · Why for you</div><div class="why">${cats.slice(0,2).map(c=>`<span>${c}</span>`).join('')}<span>Under $${max} ${cur}</span></div></div></div>` : `<div class="state-box">Pick categories to see preview</div>`;
+  $('#preview-deals').innerHTML=html;
+}
+renderOB();
+
+// Alerts parse
+$('#parse-btn').addEventListener('click',()=>{
+  const v=$('#nl').value.trim(); if(!v){showToast('Enter NL e.g. 65-inch OLED under $800');return}
+  // naive mock parse
+  let cat='TVs', attr='OLED, 65-inch', max='800', cur='USD';
+  if(v.toLowerCase().includes('laptop')){cat='Electronics';attr='laptop';}
+  if(v.match(/\$?\s*(\d{2,4})/)){max=v.match(/\$?\s*(\d{2,4})/)[1]}
+  $('#p-cat').value=cat;$('#p-attr').value=attr;$('#p-max').value=max;$('#p-cur').value=cur;
+  $('#parse-preview').classList.remove('hide');
+});
+$('#create-alert').addEventListener('click',()=>{
+  const cat=$('#p-cat').value, attr=$('#p-attr').value, max=$('#p-max').value, cur=$('#p-cur').value;
+  const row=document.createElement('div');row.className='deal';row.style.alignItems='center';
+  row.innerHTML=`<div style="flex:1"><b>${attr} under $${max}</b><div class="small muted">Parsed: ${cat} · ${attr} · ≤$${max} ${cur} · <span class="pill active">active</span></div></div><button class="btn secondary small">Pause</button><button class="btn secondary small">Delete</button>`;
+  row.querySelectorAll('button')[0].onclick=()=>{row.querySelector('.pill').textContent='paused';showToast('Paused')};
+  row.querySelectorAll('button')[1].onclick=()=>{row.remove();showToast('Deleted');if(!$('#alerts-list').children.length)$('#alerts-empty').classList.remove('hide')};
+  $('#alerts-list').prepend(row);$('#alerts-empty').classList.add('hide');$('#parse-preview').classList.add('hide');showToast('Alert created — editable, pause/delete available');$('#nl').value='';
+});
+</script>
+</body>
+</html>

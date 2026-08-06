@@ -1,0 +1,8 @@
+# Default owner — routes all review requests until track owners are added
+* @MadhuriAbnave
+
+# Week 1 tracks — fill in GitHub usernames as team members join the org
+# /web/                 @katherine   (feed UI)
+# /api/                 @sainath     (API schema)
+# /profile/             @smita       (profile creation)
+# /ingestion/           @MadhuriAbnave (RSS ingestion)

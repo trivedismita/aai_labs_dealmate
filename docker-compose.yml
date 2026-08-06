@@ -7,6 +7,11 @@ services:
       POSTGRES_DB: dealmate
     ports:
       - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U dealmate"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
   backend:
     build:
       context: .
@@ -14,5 +19,12 @@ services:
     ports:
       - "8000:8000"
     env_file: .env
+    environment:
+      # Overrides the .env value on purpose. `.env` targets localhost so the host
+      # tooling (alembic, pytest, uvicorn --reload) works against the published
+      # port; inside this container localhost is the container itself, so the
+      # database has to be addressed by its service name.
+      DATABASE_URL: postgresql://dealmate:dealmate@db:5432/dealmate
     depends_on:
-      - db
+      db:
+        condition: service_healthy

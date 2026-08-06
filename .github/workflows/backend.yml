@@ -1,0 +1,80 @@
+name: backend
+
+# The spec's definition of done requires the in-repo OpenAPI file to match the
+# implementation and be CI-checked, and every schema guarantee to be tested
+# against a real Postgres rather than asserted in prose.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    paths:
+      - "backend/**"
+      - "features/**"
+      - "openapi/**"
+      - "requirements.txt"
+      - ".github/workflows/backend.yml"
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: ankane/pgvector:latest
+        env:
+          POSTGRES_USER: dealmate
+          POSTGRES_PASSWORD: dealmate
+          POSTGRES_DB: dealmate
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U dealmate"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      DATABASE_URL: postgresql://dealmate:dealmate@localhost:5432/dealmate
+      DEALMATE_TEST_DATABASE_URL: postgresql://dealmate:dealmate@localhost:5432/dealmate
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt -r backend/requirements.txt
+
+      - name: Wait for Postgres
+        # The image starts a temporary server for initdb, then restarts. pg_isready
+        # can succeed against that first server, so require consecutive successes
+        # rather than trusting the first one.
+        run: |
+          ok=0
+          for _ in $(seq 1 60); do
+            if pg_isready -h localhost -p 5432 -U dealmate -q; then ok=$((ok+1)); else ok=0; fi
+            [ "$ok" -ge 3 ] && exit 0
+            sleep 1
+          done
+          echo "Postgres did not become ready" >&2
+          exit 1
+
+      - name: Apply migrations
+        run: alembic -c backend/alembic.ini upgrade head
+
+      - name: Check migrations are reversible
+        run: |
+          alembic -c backend/alembic.ini downgrade base
+          alembic -c backend/alembic.ini upgrade head
+
+      - name: Check openapi/openapi.yaml matches the app
+        run: python backend/scripts/export_openapi.py --check
+
+      - name: Run tests
+        run: pytest backend/tests -q

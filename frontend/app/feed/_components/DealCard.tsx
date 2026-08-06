@@ -2,8 +2,8 @@
 
 import { Fragment, useState } from "react";
 import { Heart } from "lucide-react";
-import type { DealUI } from "@/lib/types";
-import { displayPrice } from "@/lib/mappers";
+import type { DealUI } from "../_lib/types";
+import { displayPrice } from "../_lib/mappers";
 
 interface DealCardProps {
   deal: DealUI;

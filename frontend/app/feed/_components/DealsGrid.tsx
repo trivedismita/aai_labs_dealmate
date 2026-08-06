@@ -1,4 +1,4 @@
-import type { DealUI } from "@/lib/types";
+import type { DealUI } from "../_lib/types";
 import { DealCard } from "./DealCard";
 
 interface DealsGridProps {

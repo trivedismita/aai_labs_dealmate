@@ -1,14 +1,14 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import type { DealUI, FeedTab, Personalization, SortBy } from "@/lib/types";
-import { sendEvents } from "@/lib/api";
-import { timeGreeting } from "@/lib/mappers";
-import { applyFilters, DEFAULT_FILTERS } from "@/lib/filters";
-import { getSavedOverrides, setSavedOverride, makeEvent } from "@/lib/savedDeals";
-import { DealsGrid } from "@/components/DealsGrid";
-import { ForYouTabs } from "@/components/ForYouTabs";
-import { OnboardingBanner, EmptyState } from "@/components/FeedStates";
+import type { DealUI, FeedTab, Personalization, SortBy } from "../_lib/types";
+import { sendEvents } from "../_lib/api";
+import { timeGreeting } from "../_lib/mappers";
+import { applyFilters, DEFAULT_FILTERS } from "../_lib/filters";
+import { getSavedOverrides, setSavedOverride, makeEvent } from "../_lib/savedDeals";
+import { DealsGrid } from "./DealsGrid";
+import { ForYouTabs } from "./ForYouTabs";
+import { OnboardingBanner, EmptyState } from "./FeedStates";
 
 // Placeholder until Smita's profile service is connected.
 const USER_NAME = "Kat";

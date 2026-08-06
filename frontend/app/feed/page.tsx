@@ -1,8 +1,8 @@
-import { fetchFeed } from "@/lib/api";
-import { mapCanonicalToDealUI } from "@/lib/mappers";
-import { FeedClient } from "@/components/FeedClient";
-import { ErrorState } from "@/components/FeedStates";
-import type { FeedResponse } from "@/lib/types";
+import { fetchFeed } from "./_lib/api";
+import { mapCanonicalToDealUI } from "./_lib/mappers";
+import { FeedClient } from "./_components/FeedClient";
+import { ErrorState } from "./_components/FeedStates";
+import type { FeedResponse } from "./_lib/types";
 
 export const dynamic = "force-dynamic";
 

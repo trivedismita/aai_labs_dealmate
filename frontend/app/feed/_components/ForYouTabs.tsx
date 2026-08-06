@@ -1,6 +1,6 @@
 "use client";
 
-import type { FeedTab, SortBy } from "@/lib/types";
+import type { FeedTab, SortBy } from "../_lib/types";
 
 interface ForYouTabsProps {
   active: FeedTab;

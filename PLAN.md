@@ -2,18 +2,18 @@
 
 ## Structure decision
 
-The repository is organized by feature first:
+The repository is organized by feature ownership without replacing the active frontend implementation branch.
 
 ```text
 features/<feature-name>/
-├── frontend/  # user-facing UI for the feature
+├── frontend/  # reserved for feature-owned UI modules; top-level frontend/app remains the Next.js route tree
 ├── backend/   # FastAPI routers/services for the feature
 └── shared/    # contracts, schemas, and cross-layer notes
 ```
 
-Thin top-level shells wire the feature modules into the runtime:
+Runtime shells:
 
-- `frontend/app/**/page.tsx` maps routes to feature frontend modules.
+- `frontend/app/**` remains the concrete Next.js route structure from Katherine's feed UI work.
 - `backend/app/main.py` includes feature backend routers.
 - `openapi/openapi.yaml` lists the cross-feature API surface.
 
@@ -25,6 +25,10 @@ Thin top-level shells wire the feature modules into the runtime:
 4. `feed` — personalized/fallback feed, viewer state, ranking signals.
 5. `alerts` — natural-language alerts and digest preferences.
 6. `ingestion` — public RSS source configs and raw item envelope.
+
+## Coordination with feed UI PR
+
+This scaffold intentionally does not add or modify `frontend/app/**`, `frontend/package.json`, or other Next.js shell files. Katherine's PR owns the current UI structure, including `frontend/app/feed/_components` and `frontend/app/feed/_lib`.
 
 ## Milestones
 

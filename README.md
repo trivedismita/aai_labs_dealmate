@@ -4,42 +4,42 @@ AI-native personal deal feed for the AAI Labs Dealmate MVP.
 
 ## Project structure
 
-Functionality is organized by feature first. Each feature owns its UI, API surface, and shared contract/types in one place:
+The repository uses feature-first ownership for backend code and shared contracts, while preserving the concrete Next.js UI layout from Katherine's frontend PR.
 
 ```text
 features/
 ├── auth/
-│   ├── frontend/
+│   ├── frontend/   # reserved for auth-specific UI modules; concrete routes remain in frontend/app
 │   ├── backend/
 │   └── shared/
 ├── profile/
-│   ├── frontend/
+│   ├── frontend/   # reserved for profile/onboarding UI modules
 │   ├── backend/
 │   └── shared/
 ├── deals/
-│   ├── frontend/
+│   ├── frontend/   # reserved for submit/correction UI modules
 │   ├── backend/
 │   └── shared/
 ├── feed/
-│   ├── frontend/
+│   ├── frontend/   # Katherine's current implementation remains in frontend/app/feed
 │   ├── backend/
 │   └── shared/
 ├── alerts/
-│   ├── frontend/
+│   ├── frontend/   # reserved for alerts/digest UI modules
 │   ├── backend/
 │   └── shared/
 └── ingestion/
-    ├── frontend/
+    ├── frontend/   # no user-facing ingestion UI in MVP
     ├── backend/
     └── shared/
 ```
 
-Top-level folders are intentionally thin:
+Top-level folders:
 
-- `frontend/`: Next.js app shell and route wrappers.
+- `frontend/`: Next.js app structure and UI implementation. This scaffold does not overwrite it.
 - `backend/`: FastAPI app shell and service bootstrap.
-- `features/`: source of truth for feature-owned frontend, backend, and shared contracts.
-- `openapi/`: API contract generated/maintained from shared feature contracts.
+- `features/`: feature-owned backend modules, shared contracts, and reserved frontend ownership folders.
+- `openapi/`: API surface aligned to feature shared contracts.
 
 ## Quick start
 
@@ -53,15 +53,12 @@ source .venv/bin/activate
 pip install -r requirements.txt
 uvicorn app.main:app --reload --port 8000
 
-# frontend
-cd ../frontend
-npm install
-npm run dev
-
-# or run both shells with docker
+# ingestion prototype
 cd ..
-docker compose up --build
+python features/ingestion/backend/fetch_feed.py slickdeals_frontpage
 ```
+
+The frontend setup is intentionally left to the existing Next.js UI branch so this scaffold does not conflict with Katherine's PR.
 
 ## Current MVP scope
 

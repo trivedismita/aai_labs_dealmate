@@ -16,10 +16,3 @@ services:
     env_file: .env
     depends_on:
       - db
-  frontend:
-    build:
-      context: .
-      dockerfile: frontend/Dockerfile
-    ports:
-      - "3000:3000"
-    env_file: .env

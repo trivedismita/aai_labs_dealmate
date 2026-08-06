@@ -1,0 +1,47 @@
+openapi: 3.1.0
+info:
+  title: Dealmate API
+  version: 0.1.0
+  description: Feature-first API scaffold. Public API schemas belong here; features/*/shared contains feature-owned contract notes and drafts before promotion into OpenAPI.
+tags:
+  - name: auth
+  - name: profile
+  - name: deals
+  - name: feed
+  - name: alerts
+paths:
+  /v1/auth/login:
+    post:
+      tags: [auth]
+      summary: Create secure session cookie
+      responses:
+        "200": { description: Login accepted }
+  /v1/users/me/taste:
+    get:
+      tags: [profile]
+      summary: Get taste profile
+      responses:
+        "200": { description: Taste profile }
+    put:
+      tags: [profile]
+      summary: Update taste profile and recompute vector
+      responses:
+        "200": { description: Taste profile updated }
+  /v1/deals/validate-url:
+    post:
+      tags: [deals]
+      summary: Validate submitted deal URL
+      responses:
+        "200": { description: URL validation result }
+  /v1/feed:
+    get:
+      tags: [feed]
+      summary: Get personalized or fallback feed
+      responses:
+        "200": { description: Feed response }
+  /v1/alerts/parse:
+    post:
+      tags: [alerts]
+      summary: Parse natural-language alert request
+      responses:
+        "200": { description: Parsed alert intent }

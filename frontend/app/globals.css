@@ -1,0 +1,99 @@
+@import "tailwindcss";
+
+@theme {
+  /* Dealmate glass design tokens (from design-system + final mock F) */
+  --color-bg: #f0f2f8;
+  --color-surface: rgba(255, 255, 255, 0.82);
+  --color-surface-solid: #ffffff;
+  --color-surface-hover: rgba(255, 255, 255, 0.96);
+  --color-border: rgba(228, 230, 235, 0.9);
+  --color-border-strong: rgba(208, 212, 221, 0.9);
+  --color-ink: #050505;
+  --color-ink-secondary: #65676b;
+  --color-ink-tertiary: #8a8d91;
+  --color-fb: #0866ff;
+  --color-fb-hover: #075ce5;
+  --color-fb-light: rgba(231, 243, 255, 0.85);
+  --color-discount: #e41d44;
+  --color-discount-bg: rgba(255, 232, 236, 0.9);
+  --color-urgent: #e67700;
+  --color-urgent-bg: rgba(255, 244, 229, 0.9);
+
+  --font-display: var(--font-fraunces), Georgia, serif;
+  --font-body: var(--font-geist), system-ui, sans-serif;
+  --font-price: var(--font-sora), system-ui, sans-serif;
+
+  --shadow-glass: 0 1px 2px rgba(0, 0, 0, 0.06), 0 4px 20px rgba(31, 38, 135, 0.06),
+    inset 0 1px 0 rgba(255, 255, 255, 0.85);
+  --shadow-glass-hover: 0 2px 8px rgba(0, 0, 0, 0.08), 0 12px 40px rgba(31, 38, 135, 0.1),
+    inset 0 1px 0 rgba(255, 255, 255, 0.9);
+  --shadow-floating: 0 2px 10px rgba(0, 0, 0, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.9);
+}
+
+html,
+body {
+  min-height: 100vh;
+}
+
+body {
+  background-color: var(--color-bg);
+  color: var(--color-ink);
+  font-family: var(--font-body);
+  -webkit-font-smoothing: antialiased;
+  position: relative;
+}
+
+/* Subtle mesh behind glass surfaces */
+body::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background:
+    radial-gradient(900px 600px at 12% -8%, rgba(8, 102, 255, 0.13), transparent 62%),
+    radial-gradient(700px 500px at 88% 8%, rgba(124, 92, 255, 0.1), transparent 60%),
+    radial-gradient(600px 400px at 50% 95%, rgba(8, 102, 255, 0.07), transparent 65%);
+}
+
+@layer utilities {
+  .glass {
+    background: var(--color-surface);
+    backdrop-filter: blur(20px) saturate(180%);
+    -webkit-backdrop-filter: blur(20px) saturate(180%);
+    border: 1px solid var(--color-border);
+    box-shadow: var(--shadow-glass);
+  }
+  .glass-hover {
+    transition:
+      transform 0.22s cubic-bezier(0.22, 1, 0.36, 1),
+      box-shadow 0.22s,
+      border-color 0.22s;
+  }
+  .glass-hover:hover {
+    box-shadow: var(--shadow-glass-hover);
+    border-color: rgba(8, 102, 255, 0.18);
+  }
+  /* Inner gradient edge highlight — sells the liquid-glass look */
+  .glass-edge {
+    position: relative;
+  }
+  .glass-edge::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    padding: 1px;
+    background: linear-gradient(
+      130deg,
+      rgba(255, 255, 255, 0.85),
+      rgba(255, 255, 255, 0.08) 32%,
+      rgba(255, 255, 255, 0.32)
+    );
+    -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+    -webkit-mask-composite: xor;
+    mask-composite: exclude;
+    pointer-events: none;
+    z-index: 2;
+  }
+}

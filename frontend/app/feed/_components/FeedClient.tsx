@@ -1,0 +1,113 @@
+"use client";
+
+import { useEffect, useMemo, useState } from "react";
+import type { DealUI, FeedTab, Personalization, SortBy } from "../_lib/types";
+import { sendEvents } from "../_lib/api";
+import { timeGreeting } from "../_lib/mappers";
+import { applyFilters, DEFAULT_FILTERS } from "../_lib/filters";
+import { getSavedOverrides, setSavedOverride, makeEvent } from "../_lib/savedDeals";
+import { DealsGrid } from "./DealsGrid";
+import { ForYouTabs } from "./ForYouTabs";
+import { OnboardingBanner, EmptyState } from "./FeedStates";
+
+// Placeholder until Smita's profile service is connected.
+const USER_NAME = "Kat";
+
+interface FeedClientProps {
+  initialDeals: DealUI[];
+  personalization: Personalization;
+  needsOnboarding: boolean;
+}
+
+export function FeedClient({ initialDeals, personalization, needsOnboarding }: FeedClientProps) {
+  const [deals, setDeals] = useState<DealUI[]>(initialDeals);
+  const [tab, setTab] = useState<FeedTab>("for_you");
+  const [sortBy, setSortBy] = useState<SortBy>("relevance");
+  // Time-of-day greeting is client-local; SSR may differ, suppressed on the h1.
+  const [greeting] = useState(() => timeGreeting());
+
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- merge client-only localStorage overrides after mount
+    setDeals((prev) => {
+      const overrides = getSavedOverrides();
+      return prev.map((d) => ({ ...d, isSaved: overrides[d.id] ?? d.isSaved }));
+    });
+  }, []);
+
+  function handleSave(id: string) {
+    const current = deals.find((d) => d.id === id)?.isSaved ?? false;
+    const nowSaved = setSavedOverride(id, !current);
+    setDeals((prev) => prev.map((d) => (d.id === id ? { ...d, isSaved: nowSaved } : d)));
+    void sendEvents([makeEvent(id, nowSaved ? "save" : "unsave")]);
+  }
+
+  function handleOpen(id: string) {
+    void sendEvents([makeEvent(id, "open")]);
+    const deal = deals.find((d) => d.id === id);
+    if (deal) window.open(deal.url, "_blank", "noopener,noreferrer");
+  }
+
+  const visible = useMemo(() => {
+    let out = deals;
+    if (tab === "saved") out = out.filter((d) => d.isSaved);
+    // "following" is a no-op for now: follows arrive with the alerts feature.
+    return applyFilters(out, { ...DEFAULT_FILTERS, sortBy });
+  }, [deals, tab, sortBy]);
+
+  const counts = useMemo(
+    () => ({
+      for_you: deals.length,
+      following: 0,
+      saved: deals.filter((d) => d.isSaved).length,
+    }),
+    [deals],
+  );
+
+  return (
+    <>
+      {/* Hero: time-aware greeting, two lines, same display font */}
+      <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
+        <div>
+          <h1
+            suppressHydrationWarning
+            className="font-display text-[34px] font-bold leading-[0.95] tracking-tight text-ink"
+          >
+            Good {greeting}, {USER_NAME} —
+            <br />
+            <span className="font-semibold text-ink-secondary">
+              here&apos;s your top deals for today
+            </span>
+          </h1>
+          <p className="mt-2 max-w-[520px] text-[15px] leading-relaxed text-ink-secondary">
+            Curated by your personal agent from 48 sources. No spam, just things
+            you&apos;ve been asking about in chat.
+          </p>
+        </div>
+      </div>
+
+      {needsOnboarding && <OnboardingBanner />}
+
+      {/* Filter bar below hero */}
+      <ForYouTabs
+        active={tab}
+        counts={counts}
+        sortBy={sortBy}
+        onTabChange={setTab}
+        onSortChange={setSortBy}
+      />
+
+      {visible.length === 0 ? (
+        <EmptyState />
+      ) : (
+        <>
+          {personalization === "fallback_popular" && !needsOnboarding && (
+            <p className="mb-4 text-[13px] text-ink-secondary">
+              Showing popular deals while your taste profile loads.
+            </p>
+          )}
+          <DealsGrid deals={visible} onSave={handleSave} onOpen={handleOpen} />
+        </>
+      )}
+    </>
+  );
+}

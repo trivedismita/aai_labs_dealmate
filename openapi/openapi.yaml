@@ -1,0 +1,6 @@
+openapi: 3.1.0
+info:
+  title: Dealmate API
+  version: 1.0.0
+  description: Single source of truth — see Tab API Design Spec t.c2qfp7e2yfrn + Profile v3 t.j7zu9x96cnl
+paths: {}

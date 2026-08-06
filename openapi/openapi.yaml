@@ -2,7 +2,7 @@ openapi: 3.1.0
 info:
   title: Dealmate API
   version: 0.1.0
-  description: Feature-first API scaffold. Shared contracts live under features/*/shared.
+  description: Feature-first API scaffold. Public API schemas belong here; features/*/shared contains feature-owned contract notes and drafts before promotion into OpenAPI.
 tags:
   - name: auth
   - name: profile

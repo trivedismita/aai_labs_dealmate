@@ -39,7 +39,7 @@ Top-level folders:
 - `frontend/`: Next.js app structure and UI implementation. This scaffold does not overwrite it.
 - `backend/`: FastAPI app shell and service bootstrap.
 - `features/`: feature-owned backend modules, shared contracts, and reserved frontend ownership folders.
-- `openapi/`: API surface aligned to feature shared contracts.
+- `openapi/`: public API surface. Feature-local `shared/` docs are drafting/ownership notes; API request/response schemas should be promoted into `openapi/openapi.yaml` as endpoints are implemented.
 
 ## Quick start
 

@@ -1,9 +1,19 @@
-fastapi==0.110.0
-uvicorn[standard]==0.29.0
-psycopg2-binary==2.9.9
-sqlmodel==0.0.16
-alembic==1.13.1
-pgvector==0.3.5
-argon2-cffi==23.1.0
-python-jose[cryptography]==3.3.0
-pydantic==2.6.0
+# Pinned as floors rather than exact versions: the scaffold's `==` pins never
+# matched what the dev venv actually resolved, so the two drifted silently.
+fastapi>=0.110
+uvicorn[standard]>=0.29
+psycopg2-binary>=2.9.9
+# SQLAlchemy 2.0 declarative, not SQLModel. The schema leans on Postgres-specific
+# DDL throughout — native enums, citext, arrays, generated columns, partial
+# indexes — all of which SQLModel can only express by handing through to
+# SQLAlchemy anyway, and 0.0.16 pins pydantic <2.7.
+sqlalchemy>=2.0.30,<2.1
+alembic>=1.13
+pgvector>=0.3.5
+argon2-cffi>=23.1
+python-jose[cryptography]>=3.4.0
+pydantic>=2.6
+# EmailStr on the signup and login payloads.
+email-validator>=2.1
+# OpenAPI export (backend/scripts/export_openapi.py).
+PyYAML>=6.0

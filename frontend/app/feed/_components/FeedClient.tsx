@@ -1,17 +1,16 @@
 "use client";
 
+import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 import type { DealUI, FeedTab, Personalization, SortBy } from "../_lib/types";
 import { sendEvents } from "../_lib/api";
 import { timeGreeting } from "../_lib/mappers";
 import { applyFilters, DEFAULT_FILTERS } from "../_lib/filters";
 import { getSavedOverrides, setSavedOverride, makeEvent } from "../_lib/savedDeals";
+import { getDisplayName } from "../../../lib/profile";
 import { DealsGrid } from "./DealsGrid";
 import { ForYouTabs } from "./ForYouTabs";
 import { OnboardingBanner, EmptyState } from "./FeedStates";
-
-// Placeholder until Smita's profile service is connected.
-const USER_NAME = "Kat";
 
 interface FeedClientProps {
   initialDeals: DealUI[];
@@ -20,14 +19,17 @@ interface FeedClientProps {
 }
 
 export function FeedClient({ initialDeals, personalization, needsOnboarding }: FeedClientProps) {
+  const router = useRouter();
   const [deals, setDeals] = useState<DealUI[]>(initialDeals);
   const [tab, setTab] = useState<FeedTab>("for_you");
   const [sortBy, setSortBy] = useState<SortBy>("relevance");
   // Time-of-day greeting is client-local; SSR may differ, suppressed on the h1.
   const [greeting] = useState(() => timeGreeting());
+  const [userName, setUserName] = useState("there");
 
   useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- merge client-only localStorage overrides after mount
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- hydrate client-only localStorage profile after mount
+    setUserName(getDisplayName());
     setDeals((prev) => {
       const overrides = getSavedOverrides();
       return prev.map((d) => ({ ...d, isSaved: overrides[d.id] ?? d.isSaved }));
@@ -72,7 +74,7 @@ export function FeedClient({ initialDeals, personalization, needsOnboarding }: F
             suppressHydrationWarning
             className="font-display text-[34px] font-bold leading-[0.95] tracking-tight text-ink"
           >
-            Good {greeting}, {USER_NAME} —
+            Good {greeting}, {userName} —
             <br />
             <span className="font-semibold text-ink-secondary">
               here&apos;s your top deals for today
@@ -85,7 +87,7 @@ export function FeedClient({ initialDeals, personalization, needsOnboarding }: F
         </div>
       </div>
 
-      {needsOnboarding && <OnboardingBanner />}
+      {needsOnboarding && <OnboardingBanner onAction={() => router.push('/onboarding')} />}
 
       {/* Filter bar below hero */}
       <ForYouTabs

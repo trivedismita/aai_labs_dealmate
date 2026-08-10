@@ -26,8 +26,8 @@ export default function SignupPage() {
       setError('Enter a valid email address.');
       return;
     }
-    if (password.length < 8) {
-      setError('Use at least 8 characters for the password.');
+    if (password.length < 12) {
+      setError('Use at least 12 characters for the password.');
       return;
     }
 
@@ -115,11 +115,11 @@ export default function SignupPage() {
                 <input
                   type="password"
                   required
-                  minLength={8}
+                  minLength={12}
                   value={password}
                   onChange={(event) => setPassword(event.target.value)}
                   className="h-11 rounded-2xl border border-border bg-white px-3 text-sm outline-none focus:border-fb"
-                  placeholder="At least 8 characters"
+                  placeholder="At least 12 characters"
                   autoComplete="new-password"
                 />
               </label>

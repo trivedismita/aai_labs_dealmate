@@ -17,7 +17,7 @@ SESSION_TTL_DAYS = 7
 
 #: Long enough to matter, short enough that nobody pastes a password into a field
 #: that silently truncates. argon2id handles the rest.
-MIN_PASSWORD_LENGTH = 8
+MIN_PASSWORD_LENGTH = 12
 MAX_PASSWORD_LENGTH = 256
 
 
@@ -68,4 +68,6 @@ class MeResponse(BaseModel):
 
 
 class CsrfTokenResponse(BaseModel):
-    csrf_token: str = Field(description="Send as X-CSRF-Token on every mutating request")
+    csrf_token: str = Field(
+        description="Send as X-CSRF-Token on every mutating request"
+    )

@@ -11,12 +11,13 @@ from backend.app.core.wire import Timestamp
 #: §F8 / §9. The cookie is httpOnly + Secure + SameSite=Lax with a 7-day expiry,
 #: and every mutating request additionally carries a CSRF token.
 SESSION_COOKIE_NAME = "dealmate_session"
+CSRF_COOKIE_NAME = "dealmate_csrf"
 CSRF_HEADER_NAME = "X-CSRF-Token"
 SESSION_TTL_DAYS = 7
 
 #: Long enough to matter, short enough that nobody pastes a password into a field
 #: that silently truncates. argon2id handles the rest.
-MIN_PASSWORD_LENGTH = 12
+MIN_PASSWORD_LENGTH = 8
 MAX_PASSWORD_LENGTH = 256
 
 

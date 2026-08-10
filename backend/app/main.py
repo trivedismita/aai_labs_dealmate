@@ -14,8 +14,10 @@ from __future__ import annotations
 import uuid
 
 from fastapi import FastAPI, Request
+from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
+from backend.app.core.config import get_settings
 from backend.app.core.errors import REQUEST_ID_HEADER, register_exception_handlers
 from features.alerts.backend.api.v1.alerts import router as alerts_router
 from features.alerts.backend.api.v1.digest import router as digest_router
@@ -72,6 +74,15 @@ app = FastAPI(
 )
 
 register_exception_handlers(app)
+
+settings = get_settings()
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[settings.frontend_origin],
+    allow_credentials=True,
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allow_headers=["Content-Type", "Idempotency-Key", "X-CSRF-Token", REQUEST_ID_HEADER],
+)
 
 
 @app.middleware("http")

@@ -4,7 +4,13 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { FormEvent, useState } from 'react';
 import { DealmateWordmark } from '../../../components/DealmateWordmark';
-import { saveProfile } from '../../../lib/profile';
+import { buildApiUrl } from '../../../lib/api';
+
+interface AuthApiResponse {
+  error?: {
+    message?: string;
+  };
+}
 
 export default function SignupPage() {
   const router = useRouter();
@@ -12,8 +18,9 @@ export default function SignupPage() {
   const [displayName, setDisplayName] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
+  const [isSubmitting, setIsSubmitting] = useState(false);
 
-  function handleSubmit(event: FormEvent<HTMLFormElement>) {
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!email.includes('@')) {
       setError('Enter a valid email address.');
@@ -23,8 +30,29 @@ export default function SignupPage() {
       setError('Use at least 8 characters for the password.');
       return;
     }
-    saveProfile({ email, displayName: displayName || email.split('@')[0] });
-    router.push('/onboarding');
+
+    setError('');
+    setIsSubmitting(true);
+    try {
+      const response = await fetch(buildApiUrl('/v1/users'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({ email, display_name: displayName || null, password }),
+      });
+      const data = (await response.json()) as AuthApiResponse;
+
+      if (!response.ok) {
+        setError(data.error?.message || 'Unable to create account.');
+        return;
+      }
+
+      router.push('/auth/login');
+    } catch {
+      setError('Unable to reach the signup service.');
+    } finally {
+      setIsSubmitting(false);
+    }
   }
 
   return (
@@ -100,8 +128,11 @@ export default function SignupPage() {
                   {error}
                 </p>
               )}
-              <button className="mt-1 h-11 rounded-full bg-fb px-5 text-sm font-bold text-white shadow-[0_3px_12px_rgba(8,102,255,0.28)] hover:bg-fb-hover">
-                Continue to onboarding
+              <button
+                disabled={isSubmitting}
+                className="mt-1 h-11 rounded-full bg-fb px-5 text-sm font-bold text-white shadow-[0_3px_12px_rgba(8,102,255,0.28)] hover:bg-fb-hover disabled:cursor-not-allowed disabled:opacity-65"
+              >
+                {isSubmitting ? 'Creating account…' : 'Create account'}
               </button>
             </div>
           </form>

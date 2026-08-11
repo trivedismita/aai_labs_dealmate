@@ -1,17 +1,27 @@
-import { fetchFeed } from "./_lib/api";
+import { fetchFeed, fetchFeedFromApi } from "./_lib/api";
 import { mapCanonicalToDealUI } from "./_lib/mappers";
 import { FeedClient } from "./_components/FeedClient";
 import { ErrorState } from "./_components/FeedStates";
 import type { FeedResponse } from "./_lib/types";
+import { cookies } from "next/headers";
 
 export const dynamic = "force-dynamic";
 
 export default async function FeedPage() {
   let feed: FeedResponse | null = null;
   try {
-    feed = await fetchFeed({});
+    // Try real API first with forwarded cookies (so taste_vector vs fallback
+    // reflects the actual user's onboarding state). Fallback to mock so
+    // local dev and TestClient without DB still render.
+    const cookieHeader = (await cookies()).toString();
+    const apiFeed = await fetchFeedFromApi({ cookieHeader });
+    feed = apiFeed ?? (await fetchFeed({}));
   } catch {
-    feed = null;
+    try {
+      feed = await fetchFeed({});
+    } catch {
+      feed = null;
+    }
   }
 
   return (

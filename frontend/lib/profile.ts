@@ -26,17 +26,17 @@ export const PROFILE_STORAGE_KEY = 'dealmate.profile.v1';
 export const CATEGORY_OPTIONS: CategoryOption[] = [
   { id: 'electronics.tv', label: 'TVs' },
   { id: 'electronics.audio', label: 'Audio' },
-  { id: 'electronics.pc-parts', label: 'PC parts' },
+  { id: 'gaming.pc', label: 'PC games' },
   { id: 'home.kitchen', label: 'Kitchen' },
   { id: 'home.furniture', label: 'Furniture' },
-  { id: 'fashion.shoes', label: 'Shoes' },
-  { id: 'games.pc', label: 'PC games' },
+  { id: 'apparel.shoes', label: 'Shoes' },
+  { id: 'outdoors.camping', label: 'Camping' },
   { id: 'travel.luggage', label: 'Luggage' },
 ];
 
 export const MERCHANT_OPTIONS: MerchantOption[] = [
   { id: 'amazon', label: 'Amazon' },
-  { id: 'best-buy', label: 'Best Buy' },
+  { id: 'bestbuy', label: 'Best Buy' },
   { id: 'target', label: 'Target' },
   { id: 'walmart', label: 'Walmart' },
   { id: 'costco', label: 'Costco' },

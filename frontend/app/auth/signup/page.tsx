@@ -47,7 +47,7 @@ export default function SignupPage() {
         return;
       }
 
-      router.push('/auth/login');
+      router.push('/onboarding');
     } catch {
       setError('Unable to reach the signup service.');
     } finally {

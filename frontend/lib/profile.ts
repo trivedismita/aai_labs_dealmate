@@ -63,9 +63,9 @@ export function buildProfile(partial: Partial<TasteProfile>): TasteProfile {
   };
 }
 
-export function isProfileComplete(profile: Pick<TasteProfile, 'categories' | 'priceMin' | 'priceMax'>) {
+export function isProfileComplete(profile: Pick<TasteProfile, 'categories' | 'priceMin' | 'priceMax' | 'merchants'>) {
   const hasValidPrice = profile.priceMax > profile.priceMin;
-  return profile.categories.length >= 3 || (profile.categories.length >= 1 && hasValidPrice);
+  return profile.categories.length >= 3 && hasValidPrice && (profile.merchants?.length ?? 0) >= 1;
 }
 
 export function getProfile(): TasteProfile | null {
@@ -89,4 +89,10 @@ export function saveProfile(profile: Partial<TasteProfile>) {
 
 export function getDisplayName() {
   return getProfile()?.displayName || 'there';
+}
+
+export function getCsrfToken(): string | null {
+  if (typeof document === 'undefined') return null;
+  const match = document.cookie.match(/(?:^|; )dealmate_csrf=([^;]*)/);
+  return match ? decodeURIComponent(match[1]) : null;
 }

@@ -2,9 +2,12 @@ export interface TasteProfile {
   email: string;
   displayName: string;
   categories: string[];
+  attributes: string[];
+  brands: string[];
   merchants: string[];
   priceMin: number;
   priceMax: number;
+  budgetPreference: 'budget' | 'mid' | 'premium' | null;
   digestOptIn: boolean;
   timezone: string;
   createdAt: string;
@@ -43,6 +46,23 @@ export const MERCHANT_OPTIONS: MerchantOption[] = [
   { id: 'newegg', label: 'Newegg' },
 ];
 
+export const ATTRIBUTE_OPTIONS: string[] = [
+  'wireless',
+  'OLED',
+  'organic',
+  '55-inch',
+  '65-inch',
+  '4k',
+  'cordless',
+  'portable',
+];
+
+export const BUDGET_OPTIONS: { id: 'budget' | 'mid' | 'premium'; label: string }[] = [
+  { id: 'budget', label: 'Budget' },
+  { id: 'mid', label: 'Mid' },
+  { id: 'premium', label: 'Premium' },
+];
+
 export function getLocalTimezone() {
   return Intl.DateTimeFormat().resolvedOptions().timeZone || 'America/Los_Angeles';
 }
@@ -53,9 +73,12 @@ export function buildProfile(partial: Partial<TasteProfile>): TasteProfile {
     email: partial.email?.trim() ?? '',
     displayName: partial.displayName?.trim() || 'there',
     categories: partial.categories ?? [],
+    attributes: partial.attributes ?? [],
+    brands: partial.brands ?? [],
     merchants: partial.merchants ?? [],
     priceMin: partial.priceMin ?? 0,
     priceMax: partial.priceMax ?? 500,
+    budgetPreference: partial.budgetPreference ?? null,
     digestOptIn: partial.digestOptIn ?? true,
     timezone: partial.timezone || getLocalTimezone(),
     createdAt: partial.createdAt ?? now,

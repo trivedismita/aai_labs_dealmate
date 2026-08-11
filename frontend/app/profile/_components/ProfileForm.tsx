@@ -112,7 +112,7 @@ export function ProfileForm({ mode }: ProfileFormProps) {
 
     const payload = {
       categories: profile.categories,
-      attributes: profile.attributes,
+      attributes: profile.attributes.map((a) => a.toLowerCase()),
       brands: profile.brands,
       merchants: profile.merchants,
       price_range: {
@@ -243,7 +243,7 @@ export function ProfileForm({ mode }: ProfileFormProps) {
                   onKeyDown={(e) => {
                     if (e.key === 'Enter' && attrInput.trim()) {
                       e.preventDefault();
-                      const v = attrInput.trim();
+                      const v = attrInput.trim().toLowerCase();
                       if (!profile.attributes.includes(v)) updateProfile({ attributes: [...profile.attributes, v] });
                       setAttrInput('');
                     }
@@ -254,8 +254,9 @@ export function ProfileForm({ mode }: ProfileFormProps) {
                 <button
                   type="button"
                   onClick={() => {
-                    if (attrInput.trim() && !profile.attributes.includes(attrInput.trim())) {
-                      updateProfile({ attributes: [...profile.attributes, attrInput.trim()] });
+                    const v = attrInput.trim().toLowerCase();
+                    if (v && !profile.attributes.includes(v)) {
+                      updateProfile({ attributes: [...profile.attributes, v] });
                       setAttrInput('');
                     }
                   }}

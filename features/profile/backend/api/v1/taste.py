@@ -92,28 +92,28 @@ def _check_csrf(
 
 def _validate_slugs(payload: UpdateTasteProfileRequest) -> None:
     for slug in payload.categories:
-        if slug not in CATEGORY_SLUGS:
+        if slug.lower() not in CATEGORY_SLUGS:
             raise APIError(
                 ErrorCode.VALIDATION_FAILED,
                 f"Unknown category slug: {slug}",
                 field="categories",
             )
     for slug in payload.attributes:
-        if slug not in ATTRIBUTE_SLUGS:
+        if slug.lower() not in ATTRIBUTE_SLUGS:
             raise APIError(
                 ErrorCode.VALIDATION_FAILED,
                 f"Unknown attribute slug: {slug}",
                 field="attributes",
             )
     for slug in payload.brands:
-        if slug not in BRAND_SLUGS:
+        if slug.lower() not in BRAND_SLUGS:
             raise APIError(
                 ErrorCode.VALIDATION_FAILED,
                 f"Unknown brand slug: {slug}",
                 field="brands",
             )
     for slug in payload.merchants:
-        if slug not in MERCHANT_IDS:
+        if slug.lower() not in MERCHANT_IDS:
             raise APIError(
                 ErrorCode.VALIDATION_FAILED,
                 f"Unknown merchant id: {slug}",
@@ -253,17 +253,21 @@ def put_taste(
             vector_updated=True,
         )
 
-    # Real DB upsert
+    # Real DB upsert — normalize to lower case for consistent storage
     try:
         existing = db.get(TasteProfile, user.id)
         dummy_vector = [0.1] * VECTOR_DIM
+        lower_cats = [s.lower() for s in payload.categories]
+        lower_attrs = [s.lower() for s in payload.attributes]
+        lower_brands = [s.lower() for s in payload.brands]
+        lower_merchants = [s.lower() for s in payload.merchants]
         if existing is None:
             row = TasteProfile(
                 user_id=user.id,
-                categories=list(payload.categories),
-                attributes=list(payload.attributes),
-                brands=list(payload.brands),
-                merchants=list(payload.merchants),
+                categories=lower_cats,
+                attributes=lower_attrs,
+                brands=lower_brands,
+                merchants=lower_merchants,
                 price_min=_to_price_decimal(payload.price_range.min),
                 price_max=_to_price_decimal(payload.price_range.max),
                 currency=payload.price_range.currency,
@@ -275,10 +279,10 @@ def put_taste(
             )
             db.add(row)
         else:
-            existing.categories = list(payload.categories)  # type: ignore
-            existing.attributes = list(payload.attributes)  # type: ignore
-            existing.brands = list(payload.brands)  # type: ignore
-            existing.merchants = list(payload.merchants)  # type: ignore
+            existing.categories = lower_cats  # type: ignore
+            existing.attributes = lower_attrs  # type: ignore
+            existing.brands = lower_brands  # type: ignore
+            existing.merchants = lower_merchants  # type: ignore
             existing.price_min = _to_price_decimal(payload.price_range.min)  # type: ignore
             existing.price_max = _to_price_decimal(payload.price_range.max)  # type: ignore
             existing.currency = payload.price_range.currency  # type: ignore

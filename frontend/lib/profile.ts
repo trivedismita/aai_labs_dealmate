@@ -48,8 +48,8 @@ export const MERCHANT_OPTIONS: MerchantOption[] = [
 
 export const ATTRIBUTE_OPTIONS: string[] = [
   'wireless',
-  'OLED',
-  'organic',
+  'oled',
+  'bluetooth',
   '55-inch',
   '65-inch',
   '4k',
@@ -69,13 +69,16 @@ export function getLocalTimezone() {
 
 export function buildProfile(partial: Partial<TasteProfile>): TasteProfile {
   const now = new Date().toISOString();
+  // Migrate legacy invalid slugs: OLED -> oled (lowercase), organic -> drop (not in taxonomy)
+  const rawAttrs = (partial.attributes ?? []).map((s) => s.toLowerCase());
+  const attrs = rawAttrs.filter((s) => s !== 'organic');
   return {
     email: partial.email?.trim() ?? '',
     displayName: partial.displayName?.trim() || 'there',
-    categories: partial.categories ?? [],
-    attributes: partial.attributes ?? [],
-    brands: partial.brands ?? [],
-    merchants: partial.merchants ?? [],
+    categories: (partial.categories ?? []).map((s) => s.toLowerCase()),
+    attributes: attrs,
+    brands: (partial.brands ?? []).map((s) => s.toLowerCase()),
+    merchants: (partial.merchants ?? []).map((s) => s.toLowerCase()),
     priceMin: partial.priceMin ?? 0,
     priceMax: partial.priceMax ?? 500,
     budgetPreference: partial.budgetPreference ?? null,

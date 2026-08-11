@@ -11,6 +11,8 @@ import { getDisplayName } from "../../../lib/profile";
 import { DealsGrid } from "./DealsGrid";
 import { ForYouTabs } from "./ForYouTabs";
 import { OnboardingBanner, EmptyState } from "./FeedStates";
+import { AlertsTab } from "./AlertsTab";
+import { listAlerts, getLastViewed, listAlertMatches, computeNewCount } from "../_lib/alertsApi";
 
 interface FeedClientProps {
   initialDeals: DealUI[];
@@ -26,6 +28,8 @@ export function FeedClient({ initialDeals, personalization, needsOnboarding }: F
   // Time-of-day greeting is client-local; SSR may differ, suppressed on the h1.
   const [greeting] = useState(() => timeGreeting());
   const [userName, setUserName] = useState("there");
+  const [alertsCount, setAlertsCount] = useState(0);
+  const [alertsNewCount, setAlertsNewCount] = useState(0);
 
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect -- hydrate client-only localStorage profile after mount
@@ -34,7 +38,25 @@ export function FeedClient({ initialDeals, personalization, needsOnboarding }: F
       const overrides = getSavedOverrides();
       return prev.map((d) => ({ ...d, isSaved: overrides[d.id] ?? d.isSaved }));
     });
+    void refreshAlertsCount();
   }, []);
+
+  async function refreshAlertsCount() {
+    try {
+      const rows = await listAlerts();
+      const lastViewed = getLastViewed();
+      // Parallelize per-alert match fetches – sequential would be 20 * 200ms = 4s blocking
+      const matchesArr = await Promise.all(rows.map((r) => listAlertMatches(r.id)));
+      const newTotal = matchesArr.reduce(
+        (sum, { matches }, i) => sum + computeNewCount(matches, lastViewed[rows[i].id] ?? null),
+        0,
+      );
+      setAlertsCount(rows.length);
+      setAlertsNewCount(newTotal);
+    } catch {
+      // ignore – alerts are optional
+    }
+  }
 
   function handleSave(id: string) {
     const current = deals.find((d) => d.id === id)?.isSaved ?? false;
@@ -61,8 +83,9 @@ export function FeedClient({ initialDeals, personalization, needsOnboarding }: F
       for_you: deals.length,
       following: 0,
       saved: deals.filter((d) => d.isSaved).length,
+      alerts: alertsCount,
     }),
-    [deals],
+    [deals, alertsCount],
   );
 
   return (
@@ -76,29 +99,40 @@ export function FeedClient({ initialDeals, personalization, needsOnboarding }: F
           >
             Good {greeting}, {userName} —
             <br />
-            <span className="font-semibold text-ink-secondary">
-              here&apos;s your top deals for today
-            </span>
+            <span className="font-semibold text-ink-secondary">here&apos;s your top deals for today</span>
           </h1>
           <p className="mt-2 max-w-[520px] text-[15px] leading-relaxed text-ink-secondary">
-            Curated by your personal agent from 48 sources. No spam, just things
-            you&apos;ve been asking about in chat.
+            Curated by your personal agent from 48 sources. No spam, just things you&apos;ve been
+            asking about in chat.
           </p>
         </div>
       </div>
 
-      {needsOnboarding && <OnboardingBanner onAction={() => router.push('/onboarding')} />}
+      {needsOnboarding && <OnboardingBanner onAction={() => router.push("/onboarding")} />}
 
-      {/* Filter bar below hero */}
+      {/* Filter bar below hero – now includes Alerts with red dot */}
       <ForYouTabs
         active={tab}
         counts={counts}
+        alertsNewCount={alertsNewCount}
         sortBy={sortBy}
-        onTabChange={setTab}
+        onTabChange={(t) => {
+          setTab(t);
+          if (t === "alerts") void refreshAlertsCount();
+        }}
         onSortChange={setSortBy}
       />
 
-      {visible.length === 0 ? (
+      {tab === "alerts" ? (
+        <AlertsTab
+          onSave={handleSave}
+          onOpen={handleOpen}
+          onCountsChange={(total, newTotal) => {
+            setAlertsCount(total);
+            setAlertsNewCount(newTotal);
+          }}
+        />
+      ) : visible.length === 0 ? (
         <EmptyState />
       ) : (
         <>

@@ -13,9 +13,13 @@ from __future__ import annotations
 
 import uuid
 
+import os
+
 from fastapi import FastAPI, Request
+from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
+from backend.app.core.config import get_settings
 from backend.app.core.errors import REQUEST_ID_HEADER, register_exception_handlers
 from features.alerts.backend.api.v1.alerts import router as alerts_router
 from features.alerts.backend.api.v1.digest import router as digest_router
@@ -55,11 +59,20 @@ them lands in Weeks 2-3.
 TAGS_METADATA = [
     {"name": "auth", "description": "Accounts and sessions (§6.1)"},
     {"name": "profile", "description": "Taste profile (§6.1)"},
-    {"name": "taxonomy", "description": "Shared vocabulary and merchant allowlist (§6.2)"},
+    {
+        "name": "taxonomy",
+        "description": "Shared vocabulary and merchant allowlist (§6.2)",
+    },
     {"name": "deals", "description": "Submit, correct, publish (§6.3)"},
-    {"name": "feed", "description": "Personalized feed and behavioural events (§6.4, §6.5)"},
+    {
+        "name": "feed",
+        "description": "Personalized feed and behavioural events (§6.4, §6.5)",
+    },
     {"name": "alerts", "description": "Natural-language alerts (§6.6)"},
-    {"name": "digest", "description": "Weekly digest preferences and unsubscribe (§6.7)"},
+    {
+        "name": "digest",
+        "description": "Weekly digest preferences and unsubscribe (§6.7)",
+    },
     {"name": "internal", "description": "Jobs and research export — not public (§6.8)"},
     {"name": "system", "description": "Health and liveness"},
 ]
@@ -69,6 +82,21 @@ app = FastAPI(
     version="1.0.0-mvp",
     description=DESCRIPTION,
     openapi_tags=TAGS_METADATA,
+)
+
+# 1P hardening: CORS explicit origins from env, not "*". K3 version left broad "*" which violates spec §6.0 and allows credential leak.
+_settings = get_settings()
+_allowed_origins = [
+    o.strip()
+    for o in os.getenv("ALLOWED_ORIGINS", "http://localhost:3000").split(",")
+    if o.strip()
+]
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=_allowed_origins,
+    allow_credentials=True,
+    allow_methods=["GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"],
+    allow_headers=["Content-Type", "X-Request-Id", "x-csrf-token", "Authorization"],
 )
 
 register_exception_handlers(app)
@@ -129,4 +157,6 @@ def health_check() -> HealthResponse:
     openapi_extra={"x-dealmate-implementation": "contract-only"},
 )
 def internal_health() -> InternalHealthResponse:
-    return InternalHealthResponse(db="unknown", extraction_client="stub", embedding_client="stub")
+    return InternalHealthResponse(
+        db="unknown", extraction_client="stub", embedding_client="stub"
+    )

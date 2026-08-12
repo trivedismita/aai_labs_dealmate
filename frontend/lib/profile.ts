@@ -63,9 +63,21 @@ export function buildProfile(partial: Partial<TasteProfile>): TasteProfile {
   };
 }
 
-export function isProfileComplete(profile: Pick<TasteProfile, 'categories' | 'priceMin' | 'priceMax'>) {
-  const hasValidPrice = profile.priceMax > profile.priceMin;
-  return profile.categories.length >= 3 || (profile.categories.length >= 1 && hasValidPrice);
+export const ALLOWED_CATEGORIES = new Set(CATEGORY_OPTIONS.map((c) => c.id));
+export const ALLOWED_MERCHANTS = new Set(MERCHANT_OPTIONS.map((m) => m.id));
+
+export function getCsrfToken(): string | null {
+  if (typeof document === 'undefined') return null;
+  const match = document.cookie.match(/(?:^|;\s*)dealmate_csrf=([^;]+)/);
+  return match ? decodeURIComponent(match[1]) : null;
+}
+
+export function isProfileComplete(profile: Pick<TasteProfile, 'categories' | 'priceMin' | 'priceMax' | 'merchants'>) {
+  const hasValidPrice = profile.priceMax > profile.priceMin && profile.priceMin >= 0 && profile.priceMax <= 100000;
+  const hasValidCats = profile.categories.length >= 3 && profile.categories.every((c) => ALLOWED_CATEGORIES.has(c));
+  const hasValidMerch = (profile as TasteProfile).merchants?.length >= 1 && (profile as TasteProfile).merchants.every((m) => ALLOWED_MERCHANTS.has(m));
+  // 1P hardened: require 3 cats + valid price + 1 merchant (was bypassable OR)
+  return hasValidCats && hasValidPrice && hasValidMerch;
 }
 
 export function getProfile(): TasteProfile | null {

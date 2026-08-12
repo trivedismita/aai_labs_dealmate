@@ -57,7 +57,9 @@ def upgrade() -> None:
         "taxonomy_versions",
         sa.Column("id", sa.Integer(), server_default=sa.text("1"), nullable=False),
         sa.Column("version", sa.Integer(), server_default=sa.text("1"), nullable=False),
-        sa.Column("updated_at", TIMESTAMPTZ, server_default=sa.text("now()"), nullable=False),
+        sa.Column(
+            "updated_at", TIMESTAMPTZ, server_default=sa.text("now()"), nullable=False
+        ),
         sa.CheckConstraint("id = 1", name="singleton"),
         sa.PrimaryKeyConstraint("id", name="pk_taxonomy_versions"),
     )
@@ -66,12 +68,19 @@ def upgrade() -> None:
         "categories",
         sa.Column("slug", sa.Text(), nullable=False),
         sa.Column("label", sa.Text(), nullable=False),
-        sa.Column("parent_slug", sa.Text(), nullable=True, comment="NULL means top level"),
-        sa.Column("sort_order", sa.Integer(), server_default=sa.text("0"), nullable=False),
+        sa.Column(
+            "parent_slug", sa.Text(), nullable=True, comment="NULL means top level"
+        ),
+        sa.Column(
+            "sort_order", sa.Integer(), server_default=sa.text("0"), nullable=False
+        ),
         sa.Column("enabled", sa.Boolean(), server_default=sa.true(), nullable=False),
         sa.CheckConstraint(r"slug ~ '^[a-z0-9]+(\.[a-z0-9-]+)?$'", name="slug_format"),
         sa.ForeignKeyConstraint(
-            ["parent_slug"], ["categories.slug"], name="fk_categories_parent_slug", ondelete="RESTRICT"
+            ["parent_slug"],
+            ["categories.slug"],
+            name="fk_categories_parent_slug",
+            ondelete="RESTRICT",
         ),
         sa.PrimaryKeyConstraint("slug", name="pk_categories"),
     )
@@ -113,12 +122,22 @@ def upgrade() -> None:
         ),
         sa.Column("trust_tier", _enum("trust_tier"), nullable=False),
         sa.Column("enabled", sa.Boolean(), server_default=sa.true(), nullable=False),
-        sa.Column("allowlist_version", sa.Integer(), server_default=sa.text("1"), nullable=False),
-        sa.Column("updated_at", TIMESTAMPTZ, server_default=sa.text("now()"), nullable=False),
+        sa.Column(
+            "allowlist_version",
+            sa.Integer(),
+            server_default=sa.text("1"),
+            nullable=False,
+        ),
+        sa.Column(
+            "updated_at", TIMESTAMPTZ, server_default=sa.text("now()"), nullable=False
+        ),
         sa.PrimaryKeyConstraint("id", name="pk_merchants"),
     )
     op.create_index(
-        "ix_merchants_enabled", "merchants", ["enabled"], postgresql_where=sa.text("enabled")
+        "ix_merchants_enabled",
+        "merchants",
+        ["enabled"],
+        postgresql_where=sa.text("enabled"),
     )
 
     # ---------------------------------------------------------------- §4.2 ---
@@ -126,7 +145,9 @@ def upgrade() -> None:
         "rss_feeds",
         sa.Column("feed_id", sa.Text(), nullable=False),
         sa.Column("url", sa.Text(), nullable=False),
-        sa.Column("ttl_minutes", sa.Integer(), server_default=sa.text("60"), nullable=False),
+        sa.Column(
+            "ttl_minutes", sa.Integer(), server_default=sa.text("60"), nullable=False
+        ),
         sa.Column("last_polled_at", TIMESTAMPTZ, nullable=True),
         sa.Column("etag", sa.Text(), nullable=True),
         sa.Column(
@@ -135,7 +156,12 @@ def upgrade() -> None:
             nullable=True,
             comment="Raw header value, replayed as If-Modified-Since",
         ),
-        sa.Column("consecutive_errors", sa.Integer(), server_default=sa.text("0"), nullable=False),
+        sa.Column(
+            "consecutive_errors",
+            sa.Integer(),
+            server_default=sa.text("0"),
+            nullable=False,
+        ),
         sa.Column("last_error", sa.Text(), nullable=True),
         sa.Column("enabled", sa.Boolean(), server_default=sa.true(), nullable=False),
         sa.CheckConstraint("ttl_minutes > 0", name="ttl_positive"),
@@ -147,9 +173,17 @@ def upgrade() -> None:
         "rss_seen_guids",
         sa.Column("feed_id", sa.Text(), nullable=False),
         sa.Column("guid", sa.Text(), nullable=False),
-        sa.Column("first_seen_at", TIMESTAMPTZ, server_default=sa.text("now()"), nullable=False),
+        sa.Column(
+            "first_seen_at",
+            TIMESTAMPTZ,
+            server_default=sa.text("now()"),
+            nullable=False,
+        ),
         sa.ForeignKeyConstraint(
-            ["feed_id"], ["rss_feeds.feed_id"], name="fk_rss_seen_guids_feed_id", ondelete="CASCADE"
+            ["feed_id"],
+            ["rss_feeds.feed_id"],
+            name="fk_rss_seen_guids_feed_id",
+            ondelete="CASCADE",
         ),
         sa.PrimaryKeyConstraint("feed_id", "guid", name="pk_rss_seen_guids"),
     )
@@ -157,7 +191,9 @@ def upgrade() -> None:
     # ---------------------------------------------------------------- §4.3 ---
     op.create_table(
         "users",
-        sa.Column("id", sa.Uuid(), server_default=sa.text("gen_random_uuid()"), nullable=False),
+        sa.Column(
+            "id", sa.Uuid(), server_default=sa.text("gen_random_uuid()"), nullable=False
+        ),
         sa.Column("email", postgresql.CITEXT(), nullable=False),
         sa.Column(
             "password_hash",
@@ -167,10 +203,15 @@ def upgrade() -> None:
         ),
         sa.Column("display_name", sa.Text(), nullable=True),
         sa.Column(
-            "onboarding_completed", sa.Boolean(), server_default=sa.false(), nullable=False
+            "onboarding_completed",
+            sa.Boolean(),
+            server_default=sa.false(),
+            nullable=False,
         ),
         sa.Column("onboarding_completed_at", TIMESTAMPTZ, nullable=True),
-        sa.Column("created_at", TIMESTAMPTZ, server_default=sa.text("now()"), nullable=False),
+        sa.Column(
+            "created_at", TIMESTAMPTZ, server_default=sa.text("now()"), nullable=False
+        ),
         sa.CheckConstraint(
             "display_name IS NULL OR char_length(display_name) BETWEEN 1 AND 50",
             name="display_name_length",
@@ -181,7 +222,9 @@ def upgrade() -> None:
 
     op.create_table(
         "sessions",
-        sa.Column("id", sa.Uuid(), server_default=sa.text("gen_random_uuid()"), nullable=False),
+        sa.Column(
+            "id", sa.Uuid(), server_default=sa.text("gen_random_uuid()"), nullable=False
+        ),
         sa.Column("user_id", sa.Uuid(), nullable=False),
         sa.Column(
             "token_hash",
@@ -191,8 +234,12 @@ def upgrade() -> None:
         ),
         sa.Column("csrf_token_hash", sa.LargeBinary(), nullable=False),
         sa.Column("expires_at", TIMESTAMPTZ, nullable=False),
-        sa.Column("created_at", TIMESTAMPTZ, server_default=sa.text("now()"), nullable=False),
-        sa.Column("last_seen_at", TIMESTAMPTZ, server_default=sa.text("now()"), nullable=False),
+        sa.Column(
+            "created_at", TIMESTAMPTZ, server_default=sa.text("now()"), nullable=False
+        ),
+        sa.Column(
+            "last_seen_at", TIMESTAMPTZ, server_default=sa.text("now()"), nullable=False
+        ),
         sa.ForeignKeyConstraint(
             ["user_id"], ["users.id"], name="fk_sessions_user_id", ondelete="CASCADE"
         ),
@@ -207,13 +254,26 @@ def upgrade() -> None:
         sa.Column("user_id", sa.Uuid(), nullable=False),
         sa.Column("version", sa.Integer(), server_default=sa.text("1"), nullable=False),
         sa.Column(
-            "categories", SLUG_ARRAY, server_default=sa.text("'{}'::text[]"), nullable=False
+            "categories",
+            SLUG_ARRAY,
+            server_default=sa.text("'{}'::text[]"),
+            nullable=False,
         ),
         sa.Column(
-            "attributes", SLUG_ARRAY, server_default=sa.text("'{}'::text[]"), nullable=False
+            "attributes",
+            SLUG_ARRAY,
+            server_default=sa.text("'{}'::text[]"),
+            nullable=False,
         ),
-        sa.Column("brands", SLUG_ARRAY, server_default=sa.text("'{}'::text[]"), nullable=False),
-        sa.Column("merchants", SLUG_ARRAY, server_default=sa.text("'{}'::text[]"), nullable=False),
+        sa.Column(
+            "brands", SLUG_ARRAY, server_default=sa.text("'{}'::text[]"), nullable=False
+        ),
+        sa.Column(
+            "merchants",
+            SLUG_ARRAY,
+            server_default=sa.text("'{}'::text[]"),
+            nullable=False,
+        ),
         sa.Column("price_min", MONEY, nullable=True),
         sa.Column("price_max", MONEY, nullable=True),
         sa.Column("currency", sa.Text(), nullable=True),
@@ -224,7 +284,9 @@ def upgrade() -> None:
             nullable=True,
             comment="Watermark for the nightly nudge job (F5)",
         ),
-        sa.Column("updated_at", TIMESTAMPTZ, server_default=sa.text("now()"), nullable=False),
+        sa.Column(
+            "updated_at", TIMESTAMPTZ, server_default=sa.text("now()"), nullable=False
+        ),
         sa.CheckConstraint(
             "price_min IS NULL OR price_min >= 0", name="price_min_non_negative"
         ),
@@ -235,9 +297,7 @@ def upgrade() -> None:
             "price_min IS NULL OR price_max IS NULL OR price_max >= price_min",
             name="price_range_ordered",
         ),
-        sa.CheckConstraint(
-            "currency IS NULL OR currency = 'USD'", name="mvp_usd_only"
-        ),
+        sa.CheckConstraint("currency IS NULL OR currency = 'USD'", name="mvp_usd_only"),
         sa.CheckConstraint(
             "(price_min IS NULL AND price_max IS NULL) OR currency IS NOT NULL",
             name="priced_range_has_currency",
@@ -247,7 +307,10 @@ def upgrade() -> None:
             name="budget_preference_enum",
         ),
         sa.ForeignKeyConstraint(
-            ["user_id"], ["users.id"], name="fk_taste_profiles_user_id", ondelete="CASCADE"
+            ["user_id"],
+            ["users.id"],
+            name="fk_taste_profiles_user_id",
+            ondelete="CASCADE",
         ),
         sa.PrimaryKeyConstraint("user_id", name="pk_taste_profiles"),
     )
@@ -256,8 +319,15 @@ def upgrade() -> None:
     op.create_table(
         "deals",
         # Identity and dedupe
-        sa.Column("deal_id", sa.Uuid(), server_default=sa.text("gen_random_uuid()"), nullable=False),
-        sa.Column("schema_version", sa.Integer(), server_default=sa.text("1"), nullable=False),
+        sa.Column(
+            "deal_id",
+            sa.Uuid(),
+            server_default=sa.text("gen_random_uuid()"),
+            nullable=False,
+        ),
+        sa.Column(
+            "schema_version", sa.Integer(), server_default=sa.text("1"), nullable=False
+        ),
         sa.Column(
             "fingerprint",
             sa.Text(),
@@ -272,7 +342,9 @@ def upgrade() -> None:
         ),
         sa.Column("canonical_url", sa.Text(), nullable=False, comment="Dedupe layer 1"),
         sa.Column("duplicate_of_deal_id", sa.Uuid(), nullable=True),
-        sa.Column("affiliate_url", sa.Text(), nullable=True, comment="Always NULL in MVP"),
+        sa.Column(
+            "affiliate_url", sa.Text(), nullable=True, comment="Always NULL in MVP"
+        ),
         sa.Column(
             "status",
             _enum("deal_status"),
@@ -289,7 +361,12 @@ def upgrade() -> None:
             nullable=True,
             comment="Required at insert for user_submit; nullable so account deletion anonymises",
         ),
-        sa.Column("discovered_at", TIMESTAMPTZ, server_default=sa.text("now()"), nullable=False),
+        sa.Column(
+            "discovered_at",
+            TIMESTAMPTZ,
+            server_default=sa.text("now()"),
+            nullable=False,
+        ),
         sa.Column("fetched_at", TIMESTAMPTZ, nullable=True),
         # Merchant and product
         sa.Column("merchant_id", sa.Text(), nullable=False),
@@ -322,9 +399,17 @@ def upgrade() -> None:
         ),
         sa.Column("image_width", sa.Integer(), nullable=True),
         sa.Column("image_height", sa.Integer(), nullable=True),
-        sa.Column("category_slug", sa.Text(), nullable=False, comment="Leaf only, app-enforced"),
         sa.Column(
-            "attributes", SLUG_ARRAY, server_default=sa.text("'{}'::text[]"), nullable=False
+            "category_slug",
+            sa.Text(),
+            nullable=False,
+            comment="Leaf only, app-enforced",
+        ),
+        sa.Column(
+            "attributes",
+            SLUG_ARRAY,
+            server_default=sa.text("'{}'::text[]"),
+            nullable=False,
         ),
         # Price
         sa.Column("price_current", MONEY, nullable=False, comment="Critical field"),
@@ -364,7 +449,9 @@ def upgrade() -> None:
             nullable=False,
         ),
         sa.Column("expires_at", TIMESTAMPTZ, nullable=True),
-        sa.Column("expiry_confidence", sa.REAL(), server_default=sa.text("0"), nullable=False),
+        sa.Column(
+            "expiry_confidence", sa.REAL(), server_default=sa.text("0"), nullable=False
+        ),
         sa.Column(
             "show_expiry",
             sa.Boolean(),
@@ -389,14 +476,22 @@ def upgrade() -> None:
             nullable=False,
         ),
         sa.Column(
-            "evidence", postgresql.JSONB(), server_default=sa.text("'{}'::jsonb"), nullable=False
+            "evidence",
+            postgresql.JSONB(),
+            server_default=sa.text("'{}'::jsonb"),
+            nullable=False,
         ),
         sa.Column("overall_confidence", sa.REAL(), nullable=True),
-        sa.Column("retry_count", sa.Integer(), server_default=sa.text("0"), nullable=False),
+        sa.Column(
+            "retry_count", sa.Integer(), server_default=sa.text("0"), nullable=False
+        ),
         sa.Column("failure_reason", sa.Text(), nullable=True),
         # Review
         sa.Column(
-            "corrected_fields", SLUG_ARRAY, server_default=sa.text("'{}'::text[]"), nullable=False
+            "corrected_fields",
+            SLUG_ARRAY,
+            server_default=sa.text("'{}'::text[]"),
+            nullable=False,
         ),
         sa.Column("reviewed_by", sa.Uuid(), nullable=True),
         sa.Column("reviewed_at", TIMESTAMPTZ, nullable=True),
@@ -408,11 +503,21 @@ def upgrade() -> None:
             comment="Publish asserts this is true",
         ),
         # Stats and timestamps
-        sa.Column("stats_saves", sa.Integer(), server_default=sa.text("0"), nullable=False),
-        sa.Column("stats_votes", sa.Integer(), server_default=sa.text("0"), nullable=False),
-        sa.Column("stats_hides", sa.Integer(), server_default=sa.text("0"), nullable=False),
-        sa.Column("stats_opens", sa.Integer(), server_default=sa.text("0"), nullable=False),
-        sa.Column("created_at", TIMESTAMPTZ, server_default=sa.text("now()"), nullable=False),
+        sa.Column(
+            "stats_saves", sa.Integer(), server_default=sa.text("0"), nullable=False
+        ),
+        sa.Column(
+            "stats_votes", sa.Integer(), server_default=sa.text("0"), nullable=False
+        ),
+        sa.Column(
+            "stats_hides", sa.Integer(), server_default=sa.text("0"), nullable=False
+        ),
+        sa.Column(
+            "stats_opens", sa.Integer(), server_default=sa.text("0"), nullable=False
+        ),
+        sa.Column(
+            "created_at", TIMESTAMPTZ, server_default=sa.text("now()"), nullable=False
+        ),
         sa.Column(
             "updated_at",
             TIMESTAMPTZ,
@@ -447,7 +552,9 @@ def upgrade() -> None:
             name="cached_image_has_key",
         ),
         # Column-level CHECKs
-        sa.CheckConstraint(r"fingerprint ~ '^[0-9a-f]{64}$'", name="fingerprint_format"),
+        sa.CheckConstraint(
+            r"fingerprint ~ '^[0-9a-f]{64}$'", name="fingerprint_format"
+        ),
         sa.CheckConstraint("char_length(title) BETWEEN 1 AND 300", name="title_length"),
         sa.CheckConstraint(
             "description IS NULL OR char_length(description) <= 2000",
@@ -476,7 +583,10 @@ def upgrade() -> None:
         ),
         # Foreign keys
         sa.ForeignKeyConstraint(
-            ["brand_slug"], ["brands.slug"], name="fk_deals_brand_slug", ondelete="RESTRICT"
+            ["brand_slug"],
+            ["brands.slug"],
+            name="fk_deals_brand_slug",
+            ondelete="RESTRICT",
         ),
         sa.ForeignKeyConstraint(
             ["category_slug"],
@@ -491,10 +601,16 @@ def upgrade() -> None:
             ondelete="RESTRICT",
         ),
         sa.ForeignKeyConstraint(
-            ["merchant_id"], ["merchants.id"], name="fk_deals_merchant_id", ondelete="RESTRICT"
+            ["merchant_id"],
+            ["merchants.id"],
+            name="fk_deals_merchant_id",
+            ondelete="RESTRICT",
         ),
         sa.ForeignKeyConstraint(
-            ["reviewed_by"], ["users.id"], name="fk_deals_reviewed_by", ondelete="SET NULL"
+            ["reviewed_by"],
+            ["users.id"],
+            name="fk_deals_reviewed_by",
+            ondelete="SET NULL",
         ),
         sa.ForeignKeyConstraint(
             ["source_feed_id"],
@@ -510,10 +626,17 @@ def upgrade() -> None:
         ),
         sa.PrimaryKeyConstraint("deal_id", name="pk_deals"),
         sa.UniqueConstraint("canonical_url", name="uq_deals_canonical_url"),
+        # 1P hardening: fingerprint is SHA256 of canonical_url, enforce unique as defense-in-depth (K3 version left only non-unique index)
+        sa.UniqueConstraint("fingerprint", name="uq_deals_fingerprint"),
     )
+    # Keep old non-unique index for backward compat, but unique constraint now enforces dedup at DB level
     op.create_index("ix_deals_fingerprint", "deals", ["fingerprint"])
-    op.create_index("ix_deals_merchant_id_product_key", "deals", ["merchant_id", "product_key"])
-    op.create_index("ix_deals_attributes", "deals", ["attributes"], postgresql_using="gin")
+    op.create_index(
+        "ix_deals_merchant_id_product_key", "deals", ["merchant_id", "product_key"]
+    )
+    op.create_index(
+        "ix_deals_attributes", "deals", ["attributes"], postgresql_using="gin"
+    )
     op.create_index(
         "ix_deals_published_at",
         "deals",
@@ -552,7 +675,12 @@ def upgrade() -> None:
 
     op.create_table(
         "extraction_runs",
-        sa.Column("run_id", sa.Uuid(), server_default=sa.text("gen_random_uuid()"), nullable=False),
+        sa.Column(
+            "run_id",
+            sa.Uuid(),
+            server_default=sa.text("gen_random_uuid()"),
+            nullable=False,
+        ),
         sa.Column("deal_id", sa.Uuid(), nullable=False),
         sa.Column(
             "attempt_no",
@@ -578,17 +706,23 @@ def upgrade() -> None:
             nullable=False,
         ),
         sa.Column(
-            "evidence", postgresql.JSONB(), server_default=sa.text("'{}'::jsonb"), nullable=False
+            "evidence",
+            postgresql.JSONB(),
+            server_default=sa.text("'{}'::jsonb"),
+            nullable=False,
         ),
         sa.Column("overall_confidence", sa.REAL(), nullable=True),
         sa.Column("latency_ms", sa.Integer(), nullable=True),
         sa.Column("error", sa.Text(), nullable=True),
-        sa.Column("created_at", TIMESTAMPTZ, server_default=sa.text("now()"), nullable=False),
-        sa.CheckConstraint(
-            "attempt_no BETWEEN 1 AND 4", name="attempt_bounded"
+        sa.Column(
+            "created_at", TIMESTAMPTZ, server_default=sa.text("now()"), nullable=False
         ),
+        sa.CheckConstraint("attempt_no BETWEEN 1 AND 4", name="attempt_bounded"),
         sa.ForeignKeyConstraint(
-            ["deal_id"], ["deals.deal_id"], name="fk_extraction_runs_deal_id", ondelete="CASCADE"
+            ["deal_id"],
+            ["deals.deal_id"],
+            name="fk_extraction_runs_deal_id",
+            ondelete="CASCADE",
         ),
         sa.PrimaryKeyConstraint("run_id", name="pk_extraction_runs"),
     )
@@ -607,12 +741,17 @@ def upgrade() -> None:
     # ---------------------------------------------------------------- §4.5 ---
     op.create_table(
         "correction_events",
-        sa.Column("id", sa.Uuid(), server_default=sa.text("gen_random_uuid()"), nullable=False),
+        sa.Column(
+            "id", sa.Uuid(), server_default=sa.text("gen_random_uuid()"), nullable=False
+        ),
         sa.Column("deal_id", sa.Uuid(), nullable=False),
         sa.Column("run_id", sa.Uuid(), nullable=True),
         sa.Column("user_id", sa.Uuid(), nullable=True),
         sa.Column(
-            "field_path", sa.Text(), nullable=False, comment="Canonical JSON path, e.g. price.list"
+            "field_path",
+            sa.Text(),
+            nullable=False,
+            comment="Canonical JSON path, e.g. price.list",
         ),
         sa.Column("value_before", postgresql.JSONB(), nullable=True),
         sa.Column("value_after", postgresql.JSONB(), nullable=True),
@@ -650,17 +789,24 @@ def upgrade() -> None:
             ondelete="SET NULL",
         ),
         sa.ForeignKeyConstraint(
-            ["user_id"], ["users.id"], name="fk_correction_events_user_id", ondelete="SET NULL"
+            ["user_id"],
+            ["users.id"],
+            name="fk_correction_events_user_id",
+            ondelete="SET NULL",
         ),
         sa.PrimaryKeyConstraint("id", name="pk_correction_events"),
     )
-    op.create_index("ix_correction_events_created_at", "correction_events", ["created_at"])
+    op.create_index(
+        "ix_correction_events_created_at", "correction_events", ["created_at"]
+    )
     op.create_index("ix_correction_events_deal_id", "correction_events", ["deal_id"])
 
     # ---------------------------------------------------------------- §4.6 ---
     op.create_table(
         "behavioral_events",
-        sa.Column("id", sa.Uuid(), server_default=sa.text("gen_random_uuid()"), nullable=False),
+        sa.Column(
+            "id", sa.Uuid(), server_default=sa.text("gen_random_uuid()"), nullable=False
+        ),
         sa.Column("user_id", sa.Uuid(), nullable=True),
         sa.Column("deal_id", sa.Uuid(), nullable=False),
         sa.Column("action", _enum("event_action"), nullable=False),
@@ -685,11 +831,16 @@ def upgrade() -> None:
             ondelete="CASCADE",
         ),
         sa.ForeignKeyConstraint(
-            ["user_id"], ["users.id"], name="fk_behavioral_events_user_id", ondelete="SET NULL"
+            ["user_id"],
+            ["users.id"],
+            name="fk_behavioral_events_user_id",
+            ondelete="SET NULL",
         ),
         sa.PrimaryKeyConstraint("id", name="pk_behavioral_events"),
         sa.UniqueConstraint(
-            "user_id", "client_event_id", name="uq_behavioral_events_user_id_client_event_id"
+            "user_id",
+            "client_event_id",
+            name="uq_behavioral_events_user_id_client_event_id",
         ),
         comment=(
             "Retained forever. Monthly range partitioning is the v1 plan, "
@@ -697,7 +848,9 @@ def upgrade() -> None:
         ),
     )
     op.create_index(
-        "ix_behavioral_events_user_id_created_at", "behavioral_events", ["user_id", "created_at"]
+        "ix_behavioral_events_user_id_created_at",
+        "behavioral_events",
+        ["user_id", "created_at"],
     )
 
     op.create_table(
@@ -714,12 +867,20 @@ def upgrade() -> None:
             comment="Filters the candidate set on the next feed request — not batched",
         ),
         sa.Column("opened_at", TIMESTAMPTZ, nullable=True),
-        sa.Column("updated_at", TIMESTAMPTZ, server_default=sa.text("now()"), nullable=False),
-        sa.ForeignKeyConstraint(
-            ["deal_id"], ["deals.deal_id"], name="fk_user_deal_states_deal_id", ondelete="CASCADE"
+        sa.Column(
+            "updated_at", TIMESTAMPTZ, server_default=sa.text("now()"), nullable=False
         ),
         sa.ForeignKeyConstraint(
-            ["user_id"], ["users.id"], name="fk_user_deal_states_user_id", ondelete="CASCADE"
+            ["deal_id"],
+            ["deals.deal_id"],
+            name="fk_user_deal_states_deal_id",
+            ondelete="CASCADE",
+        ),
+        sa.ForeignKeyConstraint(
+            ["user_id"],
+            ["users.id"],
+            name="fk_user_deal_states_user_id",
+            ondelete="CASCADE",
         ),
         sa.PrimaryKeyConstraint("user_id", "deal_id", name="pk_user_deal_states"),
     )
@@ -739,9 +900,14 @@ def upgrade() -> None:
     # ---------------------------------------------------------------- §4.7 ---
     op.create_table(
         "alerts",
-        sa.Column("id", sa.Uuid(), server_default=sa.text("gen_random_uuid()"), nullable=False),
         sa.Column(
-            "user_id", sa.Uuid(), nullable=False, comment="Max 20 active per user, app-enforced"
+            "id", sa.Uuid(), server_default=sa.text("gen_random_uuid()"), nullable=False
+        ),
+        sa.Column(
+            "user_id",
+            sa.Uuid(),
+            nullable=False,
+            comment="Max 20 active per user, app-enforced",
         ),
         sa.Column(
             "raw_nl_input",
@@ -756,7 +922,10 @@ def upgrade() -> None:
             comment="{category, attributes[], max_price, currency} — re-validated server-side",
         ),
         sa.Column(
-            "confidence", postgresql.JSONB(), server_default=sa.text("'{}'::jsonb"), nullable=False
+            "confidence",
+            postgresql.JSONB(),
+            server_default=sa.text("'{}'::jsonb"),
+            nullable=False,
         ),
         sa.Column(
             "ambiguities",
@@ -777,8 +946,12 @@ def upgrade() -> None:
             nullable=False,
             comment="Month 1 matches newly published deals only — there is no price polling",
         ),
-        sa.Column("created_at", TIMESTAMPTZ, server_default=sa.text("now()"), nullable=False),
-        sa.Column("updated_at", TIMESTAMPTZ, server_default=sa.text("now()"), nullable=False),
+        sa.Column(
+            "created_at", TIMESTAMPTZ, server_default=sa.text("now()"), nullable=False
+        ),
+        sa.Column(
+            "updated_at", TIMESTAMPTZ, server_default=sa.text("now()"), nullable=False
+        ),
         sa.CheckConstraint("scope = 'new_deals_only'", name="mvp_scope"),
         sa.ForeignKeyConstraint(
             ["user_id"], ["users.id"], name="fk_alerts_user_id", ondelete="CASCADE"
@@ -787,20 +960,31 @@ def upgrade() -> None:
     )
     op.create_index("ix_alerts_user_id", "alerts", ["user_id"])
     op.create_index(
-        "ix_alerts_status", "alerts", ["status"], postgresql_where=sa.text("status = 'active'")
+        "ix_alerts_status",
+        "alerts",
+        ["status"],
+        postgresql_where=sa.text("status = 'active'"),
     )
 
     op.create_table(
         "alert_matches",
         sa.Column("alert_id", sa.Uuid(), nullable=False),
         sa.Column("deal_id", sa.Uuid(), nullable=False),
-        sa.Column("matched_at", TIMESTAMPTZ, server_default=sa.text("now()"), nullable=False),
+        sa.Column(
+            "matched_at", TIMESTAMPTZ, server_default=sa.text("now()"), nullable=False
+        ),
         sa.Column("notified_at", TIMESTAMPTZ, nullable=True),
         sa.ForeignKeyConstraint(
-            ["alert_id"], ["alerts.id"], name="fk_alert_matches_alert_id", ondelete="CASCADE"
+            ["alert_id"],
+            ["alerts.id"],
+            name="fk_alert_matches_alert_id",
+            ondelete="CASCADE",
         ),
         sa.ForeignKeyConstraint(
-            ["deal_id"], ["deals.deal_id"], name="fk_alert_matches_deal_id", ondelete="CASCADE"
+            ["deal_id"],
+            ["deals.deal_id"],
+            name="fk_alert_matches_deal_id",
+            ondelete="CASCADE",
         ),
         sa.PrimaryKeyConstraint("alert_id", "deal_id", name="pk_alert_matches"),
     )
@@ -829,17 +1013,26 @@ def upgrade() -> None:
             nullable=False,
             comment="32 CSPRNG bytes, compared in constant time",
         ),
-        sa.Column("updated_at", TIMESTAMPTZ, server_default=sa.text("now()"), nullable=False),
+        sa.Column(
+            "updated_at", TIMESTAMPTZ, server_default=sa.text("now()"), nullable=False
+        ),
         sa.ForeignKeyConstraint(
-            ["user_id"], ["users.id"], name="fk_digest_prefs_user_id", ondelete="CASCADE"
+            ["user_id"],
+            ["users.id"],
+            name="fk_digest_prefs_user_id",
+            ondelete="CASCADE",
         ),
         sa.PrimaryKeyConstraint("user_id", name="pk_digest_prefs"),
-        sa.UniqueConstraint("unsubscribe_token", name="uq_digest_prefs_unsubscribe_token"),
+        sa.UniqueConstraint(
+            "unsubscribe_token", name="uq_digest_prefs_unsubscribe_token"
+        ),
     )
 
     op.create_table(
         "digest_sends",
-        sa.Column("id", sa.Uuid(), server_default=sa.text("gen_random_uuid()"), nullable=False),
+        sa.Column(
+            "id", sa.Uuid(), server_default=sa.text("gen_random_uuid()"), nullable=False
+        ),
         sa.Column("user_id", sa.Uuid(), nullable=False),
         sa.Column(
             "week_key",
@@ -856,13 +1049,20 @@ def upgrade() -> None:
         ),
         sa.Column("error", sa.Text(), nullable=True),
         sa.Column("sent_at", TIMESTAMPTZ, nullable=True),
-        sa.Column("created_at", TIMESTAMPTZ, server_default=sa.text("now()"), nullable=False),
+        sa.Column(
+            "created_at", TIMESTAMPTZ, server_default=sa.text("now()"), nullable=False
+        ),
         sa.ForeignKeyConstraint(
-            ["user_id"], ["users.id"], name="fk_digest_sends_user_id", ondelete="CASCADE"
+            ["user_id"],
+            ["users.id"],
+            name="fk_digest_sends_user_id",
+            ondelete="CASCADE",
         ),
         sa.PrimaryKeyConstraint("id", name="pk_digest_sends"),
         # The duplicate-send guard the Readiness Review demands.
-        sa.UniqueConstraint("user_id", "week_key", name="uq_digest_sends_user_id_week_key"),
+        sa.UniqueConstraint(
+            "user_id", "week_key", name="uq_digest_sends_user_id_week_key"
+        ),
     )
     op.create_index(
         "ix_digest_sends_status",
@@ -876,7 +1076,9 @@ def upgrade() -> None:
         "idempotency_keys",
         sa.Column("user_id", sa.Uuid(), nullable=False),
         sa.Column("endpoint", sa.Text(), nullable=False),
-        sa.Column("key", sa.Text(), nullable=False, comment="The Idempotency-Key header"),
+        sa.Column(
+            "key", sa.Text(), nullable=False, comment="The Idempotency-Key header"
+        ),
         sa.Column(
             "request_hash",
             sa.LargeBinary(),
@@ -885,14 +1087,23 @@ def upgrade() -> None:
         ),
         sa.Column("response_code", sa.Integer(), nullable=True),
         sa.Column("response_body", postgresql.JSONB(), nullable=True),
-        sa.Column("created_at", TIMESTAMPTZ, server_default=sa.text("now()"), nullable=False),
-        sa.ForeignKeyConstraint(
-            ["user_id"], ["users.id"], name="fk_idempotency_keys_user_id", ondelete="CASCADE"
+        sa.Column(
+            "created_at", TIMESTAMPTZ, server_default=sa.text("now()"), nullable=False
         ),
-        sa.PrimaryKeyConstraint("user_id", "endpoint", "key", name="pk_idempotency_keys"),
+        sa.ForeignKeyConstraint(
+            ["user_id"],
+            ["users.id"],
+            name="fk_idempotency_keys_user_id",
+            ondelete="CASCADE",
+        ),
+        sa.PrimaryKeyConstraint(
+            "user_id", "endpoint", "key", name="pk_idempotency_keys"
+        ),
         comment="Replay protection for Idempotency-Key. 24h TTL, swept by a job.",
     )
-    op.create_index("ix_idempotency_keys_created_at", "idempotency_keys", ["created_at"])
+    op.create_index(
+        "ix_idempotency_keys_created_at", "idempotency_keys", ["created_at"]
+    )
 
 
 def downgrade() -> None:
@@ -922,6 +1133,6 @@ def downgrade() -> None:
 
     bind = op.get_bind()
     for type_name, python_enum in PG_ENUM_TYPES.items():
-        postgresql.ENUM(
-            *[member.value for member in python_enum], name=type_name
-        ).drop(bind, checkfirst=True)
+        postgresql.ENUM(*[member.value for member in python_enum], name=type_name).drop(
+            bind, checkfirst=True
+        )

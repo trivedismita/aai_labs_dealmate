@@ -13,15 +13,43 @@ export default function SignupPage() {
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
 
-  function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    function getCsrfToken(): string | null {
+    if (typeof document === 'undefined') return null;
+    const match = document.cookie.match(/(?:^|;\\s*)dealmate_csrf=([^;]+)/);
+    return match ? decodeURIComponent(match[1]) : null;
+  }
+
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!email.includes('@')) {
       setError('Enter a valid email address.');
       return;
     }
-    if (password.length < 8) {
-      setError('Use at least 8 characters for the password.');
+    // 1P hardened: sync with backend MIN_PASSWORD_LENGTH 12 per fb5ef93
+    if (password.length < 12) {
+      setError('Use at least 12 characters for the password.');
       return;
+    }
+    try {
+      // Try backend when available (contract-complete after 0d54b42), fallback to localStorage mirror
+      const csrf = getCsrfToken();
+      const resp = await fetch('/v1/users', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(csrf ? { 'x-csrf-token': csrf } : {}),
+        },
+        body: JSON.stringify({ email, display_name: displayName || email.split('@')[0], password }),
+      });
+      if (!resp.ok && resp.status !== 404) {
+        const data = await resp.json().catch(() => ({}));
+        if (data?.error?.message) {
+          setError(data.error.message);
+          return;
+        }
+      }
+    } catch {
+      // Backend not yet implemented at 30d4b65 (contract-only), fall through to localStorage mirror
     }
     saveProfile({ email, displayName: displayName || email.split('@')[0] });
     router.push('/onboarding');
@@ -87,11 +115,11 @@ export default function SignupPage() {
                 <input
                   type="password"
                   required
-                  minLength={8}
+                  minLength={12}
                   value={password}
                   onChange={(event) => setPassword(event.target.value)}
                   className="h-11 rounded-2xl border border-border bg-white px-3 text-sm outline-none focus:border-fb"
-                  placeholder="At least 8 characters"
+                  placeholder="At least 12 characters"
                   autoComplete="new-password"
                 />
               </label>

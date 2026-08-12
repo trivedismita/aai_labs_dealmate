@@ -34,7 +34,6 @@ def validate_url(body: dict):
 
 
 def re_match_allowlist(url: str) -> str | None:
-    # same as taxonomy MERCHANTS url_patterns but simplified
     patterns = {
         "amazon": r"amazon\.com",
         "bestbuy": r"bestbuy\.com",
@@ -42,8 +41,9 @@ def re_match_allowlist(url: str) -> str | None:
         "target": r"target\.com",
         "newegg": r"newegg\.com",
     }
+    low = url.lower()
     for mid, pat in patterns.items():
-        if pat in url.lower():
+        if re.search(pat, low):
             return mid
     return None
 
@@ -277,4 +277,11 @@ def reject_deal(deal_id: str):
 @router.get("")
 def list_deals(limit: int = 20):
     items = list(_DEALS.values())[-limit:]
+    return {"deals": items, "next_cursor": None}
+
+
+@router.get("/saved")
+def list_saved(limit: int = 20):
+    # for now same as list, viewer_state saved filter is client-side
+    items = [d for d in _DEALS.values() if d.get("status") == "published"][-limit:]
     return {"deals": items, "next_cursor": None}

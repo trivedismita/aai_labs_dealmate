@@ -379,211 +379,93 @@ paths:
     post:
       tags:
       - deals
-      summary: Check a URL against the merchant allowlist
-      description: 'Pure allowlist regex — **no network fetch**, so this is safe to call on every (debounced)
-        keystroke. A `valid: true` result is not a promise that the page exists; it only means the URL
-        is one we are willing to fetch.'
+      summary: Validate Url
       operationId: validate_url_v1_deals_validate_url_post
       requestBody:
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/ValidateUrlRequest'
+              additionalProperties: true
+              type: object
+              title: Body
         required: true
       responses:
         '200':
           description: Successful Response
           content:
             application/json:
-              schema:
-                $ref: '#/components/schemas/ValidateUrlResponse'
+              schema: {}
         '422':
           description: Validation Error
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
-      x-dealmate-implementation: contract-only
   /v1/deals:
     post:
       tags:
       - deals
-      summary: Submit a URL for extraction
-      description: 'Accepts and returns immediately; extraction is async. Poll `poll_url` every `poll_after_ms`
-        until the status leaves `extracting`.
-
-
-        `Idempotency-Key` is required: a retried submit must not create a second deal. Reusing a key with
-        a different body is a client bug and returns 422.
-
-
-        Rate limit: 20 / hour / user.'
-      operationId: submit_deal_v1_deals_post
+      summary: Create Deal
+      operationId: create_deal_v1_deals_post
       parameters:
       - name: Idempotency-Key
         in: header
-        required: true
+        required: false
         schema:
-          type: string
-          description: Client-generated UUID. Required — a retry must not double-create.
+          anyOf:
+          - type: string
+          - type: 'null'
           title: Idempotency-Key
-        description: Client-generated UUID. Required — a retry must not double-create.
       requestBody:
         required: true
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/SubmitDealRequest'
+              type: object
+              additionalProperties: true
+              title: Body
       responses:
         '202':
           description: Successful Response
           content:
             application/json:
-              schema:
-                $ref: '#/components/schemas/SubmitDealAccepted'
-        '401':
-          description: Not authenticated
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
-        '403':
-          description: CSRF or authorization failure
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
-        '409':
-          description: Conflict — duplicate, illegal transition, or stale write
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
-        '422':
-          description: Validation failure
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
-        '429':
-          description: Rate limited — see Retry-After
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
-      x-dealmate-implementation: contract-only
-    get:
-      tags:
-      - deals
-      summary: The caller's own submissions
-      operationId: list_my_deals_v1_deals_get
-      parameters:
-      - name: status
-        in: query
-        required: false
-        schema:
-          anyOf:
-          - type: string
-          - type: 'null'
-          description: Filter by deal status
-          title: Status
-        description: Filter by deal status
-      - name: cursor
-        in: query
-        required: false
-        schema:
-          anyOf:
-          - type: string
-          - type: 'null'
-          description: Opaque keyset cursor from the previous page's `next_cursor`.
-          title: Cursor
-        description: Opaque keyset cursor from the previous page's `next_cursor`.
-      - name: limit
-        in: query
-        required: false
-        schema:
-          type: integer
-          maximum: 50
-          minimum: 1
-          description: Page size. Max 50.
-          default: 20
-          title: Limit
-        description: Page size. Max 50.
-      responses:
-        '200':
-          description: Successful Response
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/DealListResponse'
-        '401':
-          description: Not authenticated
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
+              schema: {}
         '422':
           description: Validation Error
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
-      x-dealmate-implementation: contract-only
-  /v1/deals/saved:
     get:
       tags:
       - deals
-      summary: Deals the caller saved
-      operationId: list_saved_deals_v1_deals_saved_get
+      summary: List Deals
+      operationId: list_deals_v1_deals_get
       parameters:
-      - name: cursor
-        in: query
-        required: false
-        schema:
-          anyOf:
-          - type: string
-          - type: 'null'
-          description: Opaque keyset cursor from the previous page's `next_cursor`.
-          title: Cursor
-        description: Opaque keyset cursor from the previous page's `next_cursor`.
       - name: limit
         in: query
         required: false
         schema:
           type: integer
-          maximum: 50
-          minimum: 1
-          description: Page size. Max 50.
           default: 20
           title: Limit
-        description: Page size. Max 50.
       responses:
         '200':
           description: Successful Response
           content:
             application/json:
-              schema:
-                $ref: '#/components/schemas/DealListResponse'
-        '401':
-          description: Not authenticated
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
+              schema: {}
         '422':
           description: Validation Error
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
-      x-dealmate-implementation: contract-only
   /v1/deals/{deal_id}:
     get:
       tags:
       - deals
-      summary: Full canonical deal, with confidence and evidence
-      description: Returns per-field confidence and the evidence spans behind them, plus `editable_fields`
-        and `critical_fields` so the correction UI does not hardcode either list.
+      summary: Get Deal
       operationId: get_deal_v1_deals__deal_id__get
       parameters:
       - name: deal_id
@@ -591,44 +473,23 @@ paths:
         required: true
         schema:
           type: string
-          format: uuid
           title: Deal Id
       responses:
         '200':
           description: Successful Response
           content:
             application/json:
-              schema:
-                $ref: '#/components/schemas/DealDetailResponse'
-        '401':
-          description: Not authenticated
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
-        '404':
-          description: Entity does not exist
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
+              schema: {}
         '422':
           description: Validation Error
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
-      x-dealmate-implementation: contract-only
     patch:
       tags:
       - deals
-      summary: Correct extracted fields
-      description: 'Allowed only from `needs_review` or `failed`. Every changed field writes a `correction_event`
-        — that log is the research output, so corrections are never silently discarded.
-
-
-        Recomputes the fingerprint and re-runs dedupe. Send `If-Unmodified-Since: <deal.updated_at>`;
-        a concurrent edit returns 409 `STALE_WRITE` rather than silently winning.'
+      summary: Patch Deal
       operationId: patch_deal_v1_deals__deal_id__patch
       parameters:
       - name: deal_id
@@ -636,7 +497,6 @@ paths:
         required: true
         schema:
           type: string
-          format: uuid
           title: Deal Id
       - name: If-Unmodified-Since
         in: header
@@ -645,61 +505,32 @@ paths:
           anyOf:
           - type: string
           - type: 'null'
-          description: The `updated_at` you last read. Guards against lost updates.
           title: If-Unmodified-Since
-        description: The `updated_at` you last read. Guards against lost updates.
       requestBody:
         required: true
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/PatchDealRequest'
+              type: object
+              additionalProperties: true
+              title: Body
       responses:
         '200':
           description: Successful Response
           content:
             application/json:
-              schema:
-                $ref: '#/components/schemas/PatchDealResponse'
-        '401':
-          description: Not authenticated
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
-        '403':
-          description: CSRF or authorization failure
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
-        '404':
-          description: Entity does not exist
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
-        '409':
-          description: Conflict — duplicate, illegal transition, or stale write
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
+              schema: {}
         '422':
-          description: Validation failure
+          description: Validation Error
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/ErrorResponse'
-      x-dealmate-implementation: contract-only
+                $ref: '#/components/schemas/HTTPValidationError'
   /v1/deals/{deal_id}/publish:
     post:
       tags:
       - deals
-      summary: Publish after confirming the critical fields
-      description: Merchant, price and currency must be echoed back and must match what is stored. A mismatch
-        is 422 `CRITICAL_NOT_CONFIRMED` listing which of the three disagreed — a user cannot publish a
-        price they did not actually see.
+      summary: Publish Deal
       operationId: publish_deal_v1_deals__deal_id__publish_post
       parameters:
       - name: deal_id
@@ -707,58 +538,32 @@ paths:
         required: true
         schema:
           type: string
-          format: uuid
           title: Deal Id
       requestBody:
         required: true
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/PublishDealRequest'
+              type: object
+              additionalProperties: true
+              title: Body
       responses:
         '200':
           description: Successful Response
           content:
             application/json:
-              schema:
-                $ref: '#/components/schemas/PublishDealResponse'
-        '401':
-          description: Not authenticated
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
-        '403':
-          description: CSRF or authorization failure
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
-        '404':
-          description: Entity does not exist
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
-        '409':
-          description: Conflict — duplicate, illegal transition, or stale write
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
+              schema: {}
         '422':
-          description: Validation failure
+          description: Validation Error
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/ErrorResponse'
-      x-dealmate-implementation: contract-only
+                $ref: '#/components/schemas/HTTPValidationError'
   /v1/deals/{deal_id}/retry:
     post:
       tags:
       - deals
-      summary: Re-run extraction
-      description: Maximum 3 retries per deal; the 4th returns 429 `RETRY_LIMIT_EXCEEDED`.
+      summary: Retry Deal
       operationId: retry_deal_v1_deals__deal_id__retry_post
       parameters:
       - name: deal_id
@@ -766,57 +571,24 @@ paths:
         required: true
         schema:
           type: string
-          format: uuid
           title: Deal Id
       responses:
-        '202':
+        '200':
           description: Successful Response
           content:
             application/json:
-              schema:
-                $ref: '#/components/schemas/SubmitDealAccepted'
-        '401':
-          description: Not authenticated
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
-        '403':
-          description: CSRF or authorization failure
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
-        '404':
-          description: Entity does not exist
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
-        '409':
-          description: Conflict — duplicate, illegal transition, or stale write
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
-        '429':
-          description: Rate limited — see Retry-After
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
+              schema: {}
         '422':
           description: Validation Error
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
-      x-dealmate-implementation: contract-only
   /v1/deals/{deal_id}/reject:
     post:
       tags:
       - deals
-      summary: Reject a deal (terminal)
+      summary: Reject Deal
       operationId: reject_deal_v1_deals__deal_id__reject_post
       parameters:
       - name: deal_id
@@ -824,52 +596,45 @@ paths:
         required: true
         schema:
           type: string
-          format: uuid
           title: Deal Id
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/RejectDealRequest'
       responses:
         '200':
           description: Successful Response
           content:
             application/json:
-              schema:
-                $ref: '#/components/schemas/PublishDealResponse'
-        '401':
-          description: Not authenticated
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
-        '403':
-          description: CSRF or authorization failure
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
-        '404':
-          description: Entity does not exist
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
-        '409':
-          description: Conflict — duplicate, illegal transition, or stale write
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
+              schema: {}
         '422':
           description: Validation Error
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
-      x-dealmate-implementation: contract-only
+  /v1/deals/saved:
+    get:
+      tags:
+      - deals
+      summary: List Saved
+      operationId: list_saved_v1_deals_saved_get
+      parameters:
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          default: 20
+          title: Limit
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
   /v1/feed:
     get:
       tags:
@@ -1839,169 +1604,6 @@ components:
       - slug
       - label
       title: BrandOut
-    CanonicalDeal:
-      properties:
-        schema_version:
-          type: integer
-          const: 1
-          title: Schema Version
-          default: 1
-        deal_id:
-          type: string
-          format: uuid
-          title: Deal Id
-        fingerprint:
-          type: string
-          pattern: ^[0-9a-f]{64}$
-          title: Fingerprint
-        canonical_url:
-          type: string
-          title: Canonical Url
-        affiliate_url:
-          anyOf:
-          - type: string
-          - type: 'null'
-          title: Affiliate Url
-          description: Always null in MVP
-        status:
-          $ref: '#/components/schemas/DealStatus'
-        source:
-          $ref: '#/components/schemas/DealSource'
-        merchant:
-          $ref: '#/components/schemas/DealMerchant'
-        title:
-          type: string
-          maxLength: 300
-          minLength: 1
-          title: Title
-        description:
-          anyOf:
-          - type: string
-            maxLength: 2000
-          - type: 'null'
-          title: Description
-        brand:
-          anyOf:
-          - type: string
-          - type: 'null'
-          title: Brand
-        model:
-          anyOf:
-          - type: string
-          - type: 'null'
-          title: Model
-        image_url:
-          anyOf:
-          - type: string
-          - type: 'null'
-          title: Image Url
-          description: The only image the client may render. Served from our cache once cached, falling
-            back to the source URL until then.
-        image_source_url:
-          anyOf:
-          - type: string
-          - type: 'null'
-          title: Image Source Url
-          description: Original merchant URL. Provenance only — never rendered.
-        image_width:
-          anyOf:
-          - type: integer
-            exclusiveMinimum: 0.0
-          - type: 'null'
-          title: Image Width
-        image_height:
-          anyOf:
-          - type: integer
-            exclusiveMinimum: 0.0
-          - type: 'null'
-          title: Image Height
-        category:
-          type: string
-          title: Category
-          description: Exactly one leaf slug
-        attributes:
-          items:
-            type: string
-          type: array
-          maxItems: 20
-          title: Attributes
-        price:
-          $ref: '#/components/schemas/DealPrice'
-        availability:
-          $ref: '#/components/schemas/AvailabilityKind'
-          default: unknown
-        expires_at:
-          anyOf:
-          - type: string
-            examples:
-            - '2026-08-04T14:22:11Z'
-          - type: 'null'
-          title: Expires At
-        expiry_confidence:
-          type: number
-          maximum: 1.0
-          minimum: 0.0
-          title: Expiry Confidence
-          default: 0.0
-        show_expiry:
-          type: boolean
-          title: Show Expiry
-          description: 'Server-computed: expires_at is set AND expiry_confidence >= 0.7'
-          default: false
-        extraction:
-          anyOf:
-          - $ref: '#/components/schemas/DealExtraction'
-          - type: 'null'
-        review:
-          $ref: '#/components/schemas/DealReview'
-        stats:
-          $ref: '#/components/schemas/DealStats'
-        created_at:
-          type: string
-          title: Created At
-          examples:
-          - '2026-08-04T14:22:11Z'
-        updated_at:
-          type: string
-          title: Updated At
-          examples:
-          - '2026-08-04T14:22:11Z'
-        published_at:
-          anyOf:
-          - type: string
-            examples:
-            - '2026-08-04T14:22:11Z'
-          - type: 'null'
-          title: Published At
-        duplicate_of_deal_id:
-          anyOf:
-          - type: string
-            format: uuid
-          - type: 'null'
-          title: Duplicate Of Deal Id
-        failure_reason:
-          anyOf:
-          - type: string
-          - type: 'null'
-          title: Failure Reason
-          description: Set when status=failed
-      type: object
-      required:
-      - deal_id
-      - fingerprint
-      - canonical_url
-      - status
-      - source
-      - merchant
-      - title
-      - category
-      - price
-      - created_at
-      - updated_at
-      title: Canonical deal JSON v1
-      description: 'The full record. `GET /v1/deals/{id}` returns exactly this plus the
-
-        editable/critical field lists.'
     CategoryOut:
       properties:
         slug:
@@ -2020,29 +1622,6 @@ components:
       - slug
       - label
       title: CategoryOut
-    ConfirmedCritical:
-      properties:
-        merchant_id:
-          type: string
-          title: Merchant Id
-        price_current:
-          type: string
-          pattern: ^\d+(\.\d{1,2})?$
-          title: Price Current
-          examples:
-          - '1296.99'
-        currency:
-          type: string
-          title: Currency
-      type: object
-      required:
-      - merchant_id
-      - price_current
-      - currency
-      title: ConfirmedCritical
-      description: 'Echoed back by the client so publish can verify the user saw the values
-
-        they are confirming — not merely that a checkbox was ticked.'
     CreateAlertRequest:
       properties:
         raw_nl_input:
@@ -2082,93 +1661,6 @@ components:
       - email
       - password
       title: CreateUserRequest
-    DealDetailResponse:
-      properties:
-        deal:
-          $ref: '#/components/schemas/CanonicalDeal'
-        editable_fields:
-          items:
-            type: string
-          type: array
-          title: Editable Fields
-        critical_fields:
-          items:
-            type: string
-          type: array
-          title: Critical Fields
-      type: object
-      required:
-      - deal
-      - editable_fields
-      - critical_fields
-      title: DealDetailResponse
-      description: '`GET /v1/deals/{id}` — the deal plus the field lists, so the correction UI
-
-        does not hardcode which fields are editable or critical (§6.3).'
-    DealExtraction:
-      properties:
-        run_id:
-          type: string
-          format: uuid
-          title: Run Id
-        model:
-          type: string
-          title: Model
-          examples:
-          - kimi-k3
-        model_version:
-          type: string
-          title: Model Version
-          description: Pinned for reproducibility
-          examples:
-          - k3-2026-07-15
-        extracted_at:
-          type: string
-          title: Extracted At
-          examples:
-          - '2026-08-04T14:22:11Z'
-        field_confidence:
-          additionalProperties:
-            type: number
-            maximum: 1.0
-            minimum: 0.0
-          type: object
-          title: Field Confidence
-        evidence:
-          additionalProperties:
-            $ref: '#/components/schemas/Evidence'
-          type: object
-          title: Evidence
-        overall_confidence:
-          type: number
-          maximum: 1.0
-          minimum: 0.0
-          title: Overall Confidence
-          description: Min across required fields
-      type: object
-      required:
-      - run_id
-      - model
-      - model_version
-      - extracted_at
-      - overall_confidence
-      title: DealExtraction
-    DealListResponse:
-      properties:
-        deals:
-          items:
-            $ref: '#/components/schemas/CanonicalDeal'
-          type: array
-          title: Deals
-        next_cursor:
-          anyOf:
-          - type: string
-          - type: 'null'
-          title: Next Cursor
-      type: object
-      required:
-      - deals
-      title: DealListResponse
     DealMerchant:
       properties:
         id:
@@ -2190,119 +1682,6 @@ components:
       - trust_tier
       title: DealMerchant
       description: Joined from the `merchants` table at read time, not stored on the deal row.
-    DealPrice:
-      properties:
-        current:
-          type: string
-          pattern: ^\d+(\.\d{1,2})?$
-          title: Current
-          examples:
-          - '1296.99'
-        currency:
-          type: string
-          title: Currency
-          description: ISO-4217. MVP validates USD only.
-          default: USD
-        list:
-          anyOf:
-          - type: string
-            pattern: ^\d+(\.\d{1,2})?$
-            examples:
-            - '1296.99'
-          - type: 'null'
-          title: List
-          description: Merchant's stated was-price
-        discount_pct:
-          anyOf:
-          - type: integer
-            maximum: 100.0
-            minimum: 0.0
-          - type: 'null'
-          title: Discount Pct
-          description: Derived; null when list is null
-        shipping:
-          $ref: '#/components/schemas/ShippingKind'
-          default: unknown
-        coupon_code:
-          anyOf:
-          - type: string
-          - type: 'null'
-          title: Coupon Code
-        historic_low:
-          type: 'null'
-          title: Historic Low
-          description: Reserved for v1. Always null in MVP — no price history exists.
-      type: object
-      required:
-      - current
-      title: DealPrice
-    DealReview:
-      properties:
-        corrected_fields:
-          items:
-            type: string
-          type: array
-          title: Corrected Fields
-        reviewed_by:
-          anyOf:
-          - type: string
-            format: uuid
-          - type: 'null'
-          title: Reviewed By
-        reviewed_at:
-          anyOf:
-          - type: string
-            examples:
-            - '2026-08-04T14:22:11Z'
-          - type: 'null'
-          title: Reviewed At
-        confirmed_critical:
-          type: boolean
-          title: Confirmed Critical
-          description: Merchant + price + currency explicitly confirmed
-          default: false
-      type: object
-      title: DealReview
-    DealSource:
-      properties:
-        type:
-          $ref: '#/components/schemas/SourceType'
-        feed_id:
-          anyOf:
-          - type: string
-          - type: 'null'
-          title: Feed Id
-          description: Required when type=rss
-        guid:
-          anyOf:
-          - type: string
-          - type: 'null'
-          title: Guid
-          description: RSS <guid> when present
-        submitted_by_user_id:
-          anyOf:
-          - type: string
-            format: uuid
-          - type: 'null'
-          title: Submitted By User Id
-          description: Required when type=user_submit
-        discovered_at:
-          type: string
-          title: Discovered At
-          examples:
-          - '2026-08-04T14:22:11Z'
-        fetched_at:
-          anyOf:
-          - type: string
-            examples:
-            - '2026-08-04T14:22:11Z'
-          - type: 'null'
-          title: Fetched At
-      type: object
-      required:
-      - type
-      - discovered_at
-      title: DealSource
     DealStats:
       properties:
         saves:
@@ -2563,40 +1942,6 @@ components:
       description: 'Partial success is normal: one bad event never fails the batch, because a
 
         client that has already discarded its queue cannot retry usefully.'
-    Evidence:
-      properties:
-        source:
-          $ref: '#/components/schemas/EvidenceSource'
-        snippet:
-          type: string
-          title: Snippet
-        char_start:
-          type: integer
-          minimum: 0.0
-          title: Char Start
-        char_end:
-          type: integer
-          minimum: 0.0
-          title: Char End
-      type: object
-      required:
-      - source
-      - snippet
-      - char_start
-      - char_end
-      title: Evidence
-      description: 'The source text span a field was extracted from. Required so the
-
-        correction UI can show *why* a low-confidence field is flagged (§8.2).'
-    EvidenceSource:
-      type: string
-      enum:
-      - title
-      - description
-      - page
-      - rss
-      title: EvidenceSource
-      description: Lives inside the `evidence` jsonb (§3.7), not as a Postgres type.
     FeedDeal:
       properties:
         schema_version:
@@ -2958,122 +2303,6 @@ components:
           - type: 'null'
       type: object
       title: PatchAlertRequest
-    PatchDealRequest:
-      properties:
-        title:
-          anyOf:
-          - type: string
-            maxLength: 300
-            minLength: 1
-          - type: 'null'
-          title: Title
-        description:
-          anyOf:
-          - type: string
-            maxLength: 2000
-          - type: 'null'
-          title: Description
-        brand:
-          anyOf:
-          - type: string
-          - type: 'null'
-          title: Brand
-        model:
-          anyOf:
-          - type: string
-          - type: 'null'
-          title: Model
-        category:
-          anyOf:
-          - type: string
-          - type: 'null'
-          title: Category
-        attributes:
-          anyOf:
-          - items:
-              type: string
-            type: array
-            maxItems: 20
-          - type: 'null'
-          title: Attributes
-        merchant_id:
-          anyOf:
-          - type: string
-          - type: 'null'
-          title: Merchant Id
-        price:
-          anyOf:
-          - $ref: '#/components/schemas/PricePatch'
-          - type: 'null'
-        availability:
-          anyOf:
-          - $ref: '#/components/schemas/AvailabilityKind'
-          - type: 'null'
-        expires_at:
-          anyOf:
-          - type: string
-            format: date-time
-            examples:
-            - '2026-08-04T14:22:11Z'
-          - type: 'null'
-          title: Expires At
-        image_source_url:
-          anyOf:
-          - type: string
-          - type: 'null'
-          title: Image Source Url
-      additionalProperties: false
-      type: object
-      title: PatchDealRequest
-      description: 'Every field the correction UI may edit. Each changed field writes a
-
-        `correction_event` — this is the research asset (§F9).'
-    PatchDealResponse:
-      properties:
-        deal:
-          $ref: '#/components/schemas/CanonicalDeal'
-        corrections_logged:
-          type: integer
-          title: Corrections Logged
-      type: object
-      required:
-      - deal
-      - corrections_logged
-      title: PatchDealResponse
-    PricePatch:
-      properties:
-        current:
-          anyOf:
-          - type: string
-            pattern: ^\d+(\.\d{1,2})?$
-            examples:
-            - '1296.99'
-          - type: 'null'
-          title: Current
-        currency:
-          anyOf:
-          - type: string
-          - type: 'null'
-          title: Currency
-        list:
-          anyOf:
-          - type: string
-            pattern: ^\d+(\.\d{1,2})?$
-            examples:
-            - '1296.99'
-          - type: 'null'
-          title: List
-        shipping:
-          anyOf:
-          - $ref: '#/components/schemas/ShippingKind'
-          - type: 'null'
-        coupon_code:
-          anyOf:
-          - type: string
-          - type: 'null'
-          title: Coupon Code
-      type: object
-      title: PricePatch
     PriceRange:
       properties:
         min:
@@ -3099,22 +2328,6 @@ components:
           default: USD
       type: object
       title: PriceRange
-    PublishDealRequest:
-      properties:
-        confirmed:
-          $ref: '#/components/schemas/ConfirmedCritical'
-      type: object
-      required:
-      - confirmed
-      title: PublishDealRequest
-    PublishDealResponse:
-      properties:
-        deal:
-          $ref: '#/components/schemas/CanonicalDeal'
-      type: object
-      required:
-      - deal
-      title: PublishDealResponse
     RecomputeRequest:
       properties:
         user_id:
@@ -3148,15 +2361,6 @@ components:
       - users_processed
       - vectors_updated
       title: RecomputeResult
-    RejectDealRequest:
-      properties:
-        reason:
-          type: string
-          title: Reason
-      type: object
-      required:
-      - reason
-      title: RejectDealRequest
     RejectedEvent:
       properties:
         client_event_id:
@@ -3221,44 +2425,6 @@ components:
       - paid
       - unknown
       title: ShippingKind
-    SourceType:
-      type: string
-      enum:
-      - rss
-      - user_submit
-      title: SourceType
-    SubmitDealAccepted:
-      properties:
-        deal_id:
-          type: string
-          format: uuid
-          title: Deal Id
-        status:
-          type: string
-          const: extracting
-          title: Status
-          default: extracting
-        poll_url:
-          type: string
-          title: Poll Url
-        poll_after_ms:
-          type: integer
-          title: Poll After Ms
-          default: 1500
-      type: object
-      required:
-      - deal_id
-      - poll_url
-      title: SubmitDealAccepted
-    SubmitDealRequest:
-      properties:
-        url:
-          type: string
-          title: Url
-      type: object
-      required:
-      - url
-      title: SubmitDealRequest
     TasteProfileOut:
       properties:
         version:
@@ -3468,48 +2634,6 @@ components:
       required:
       - user
       title: UserResponse
-    ValidateUrlRequest:
-      properties:
-        url:
-          type: string
-          title: Url
-          examples:
-          - https://www.amazon.com/dp/B0CXYZ1234
-      type: object
-      required:
-      - url
-      title: ValidateUrlRequest
-    ValidateUrlResponse:
-      properties:
-        valid:
-          type: boolean
-          title: Valid
-        merchant_id:
-          anyOf:
-          - type: string
-          - type: 'null'
-          title: Merchant Id
-        canonical_url:
-          anyOf:
-          - type: string
-          - type: 'null'
-          title: Canonical Url
-        reason:
-          anyOf:
-          - type: string
-            enum:
-            - UNSUPPORTED_MERCHANT
-            - MALFORMED_URL
-            - BLOCKED_HOST
-          - type: 'null'
-          title: Reason
-      type: object
-      required:
-      - valid
-      title: ValidateUrlResponse
-      description: 'Pure allowlist regex — no network fetch, so this is safe to call on every
-
-        (debounced) keystroke.'
     ValidationError:
       properties:
         loc:

@@ -31,26 +31,43 @@
 
   <div class="grid">
     <div class="card">
-      <h3>1 · Signup — Create your deal profile</h3>
-      <img src="/screenshots/signup-2026-08-12.png" alt="Signup fresh">
-      <div class="cap">Source: <code>curl /auth/signup → Create your deal profile ✓</code> · File: <code>frontend/public/screenshots/signup-2026-08-12.png</code></div>
+      <h3>1 · Signup — Create your deal profile — REAL browser 1280×800 @2x</h3>
+      <img src="/screenshots/signup-2026-08-12-real.png" alt="Signup fresh real">
+      <div class="cap">Source: <code>http://localhost:3000/auth/signup</code> — <code>glass rounded-[28px] max-w-[920px]</code>, <code>DealmateWordmark</code> + <code>Create your deal profile</code> `Fraunces 42/56px` · Captured via Playwright `chromium 1280×800@2x` — File: <code>signup-2026-08-12-real.png</code> (533KB, replaces synthetic 29KB)</div>
     </div>
     <div class="card">
-      <h3>2 · Login — Welcome back</h3>
-      <img src="/screenshots/login-2026-08-12.png" alt="Login fresh">
-      <div class="cap">Source: <code>curl /auth/login → Welcome back ✓</code></div>
+      <h3>2 · Login — Welcome back — REAL</h3>
+      <img src="/screenshots/login-2026-08-12-real.png" alt="Login fresh real">
+      <div class="cap">Source: <code>http://localhost:3000/auth/login</code> — <code>max-w-[560px] glass</code> · Playwright real capture 531KB</div>
     </div>
     <div class="card">
-      <h3>3 · Onboarding — 3-step wizard</h3>
-      <img src="/screenshots/onboarding-2026-08-12.png" alt="Onboarding fresh">
-      <div class="cap">Source: <code>/onboarding → ProfileForm 3-step</code> · PR #12 c8c0b74</div>
+      <h3>3 · Onboarding — 3-step wizard — REAL</h3>
+      <img src="/screenshots/onboarding-2026-08-12-real.png" alt="Onboarding fresh real">
+      <div class="cap">Source: <code>http://localhost:3000/onboarding</code> → <code>ProfileForm</code> 3-step — Step 1 of 3 categories + Step 2 budget + Step 3 merchants · Playwright 466KB (replaces synthetic PIL)</div>
     </div>
     <div class="card" style="grid-column: 1 / -1;">
-      <h3>4 · Submit — Extract & Verify (light) — REAL fresh capture 2026-08-12 13:28</h3>
+      <h3>4 · Submit — Extract & Verify (light) — REAL fresh capture 2026-08-12 13:48</h3>
       <img src="/screenshots/submit-2026-08-12-real.png" alt="Submit fresh real">
-      <div class="cap">Source: <code>http://localhost:3000/deals/submit</code> — real poll <code>Deal b25bb2cb… polling /v1/deals/…</code> · Light theme, SOURCE PAGE + EXTRACTED DEAL verify & correct, confidence 98/99/97/96/81/95/74/52% — PR #14 @ 0bbb576 · File: <code>frontend/public/screenshots/submit-2026-08-12-real.png</code> (3438×1906, replaces synthetic)</div>
+      <div class="cap">Source: <code>http://localhost:3000/deals/submit</code> — real poll <code>Deal b25bb2cb… polling /v1/deals/…</code> · Light theme <code>glass rounded-[20px] bg-white/80</code> + confidence badges <code>98/99/97/96/81/95/74/52%</code> — PR #14 @ d7bdf27 (re-captured via Playwright 577KB, matches user 1.28 PM screenshot 988KB scaled) · File: <code>submit-2026-08-12-real.png</code></div>
+    </div>
+    <div class="card" style="grid-column: 1 / -1;">
+      <h3>5 · Feed — personalized (bonus)</h3>
+      <img src="/screenshots/feed-2026-08-12-real.png" alt="Feed fresh real">
+      <div class="cap">Source: <code>http://localhost:3000/feed</code> — <code>Good morning, there — here's your top deals</code> + <code>48 sources</code> · Captured 679KB</div>
     </div>
   </div>
+
+  <section style="margin-top:24px; background:white; border:1px solid #e4e6eb; border-radius:16px; padding:16px;">
+    <h4 style="margin:0 0 8px; font-size:13px; letter-spacing:.06em; text-transform:uppercase; color:#8a8d91;">Webcraft-compare parity check (actual UI vs prior mock)</h4>
+    <table style="width:100%; font-size:12px; border-collapse:collapse;">
+      <tr style="background:#f0f2f8; text-align:left;"><th style="padding:8px; border:1px solid #e4e6eb;">Area</th><th style="padding:8px; border:1px solid #e4e6eb;">Actual (localhost:3000)</th><th style="padding:8px; border:1px solid #e4e6eb;">Prior mock</th></tr>
+      <tr><td style="padding:8px; border:1px solid #e4e6eb;">Layout</td><td style="padding:8px; border:1px solid #e4e6eb;"><code>max-w [920/560/1080/1280] + grid</code> + glass</td><td style="padding:8px; border:1px solid #e4e6eb;">1100 wrap, no glass</td></tr>
+      <tr><td style="padding:8px; border:1px solid #e4e6eb;">Header</td><td style="padding:8px; border:1px solid #e4e6eb;"><code>h-14 bg-white/80 backdrop-blur</code> + DealmateWordmark</td><td style="padding:8px; border:1px solid #e4e6eb;"><code>D</code> badge, no wordmark</td></tr>
+      <tr><td style="padding:8px; border:1px solid #e4e6eb;">Card</td><td style="padding:8px; border:1px solid #e4e6eb;"><code>rounded-[20px] shadow-glass glass-edge</code></td><td style="padding:8px; border:1px solid #e4e6eb;"><code>radius 12 flat</code></td></tr>
+      <tr><td style="padding:8px; border:1px solid #e4e6eb;">Typography</td><td style="padding:8px; border:1px solid #e4e6eb;">Fraunces display + Geist + Sora, #f0f2f8 mesh</td><td style="padding:8px; border:1px solid #e4e6eb;">SF Pro, #f0f2f5 no mesh</td></tr>
+      <tr><td style="padding:8px; border:1px solid #e4e6eb;">Submit badges</td><td style="padding:8px; border:1px solid #e4e6eb;"><code>bg-[#e6f4ee]/urgent/discount</code> 98/99/97%</td><td style="padding:8px; border:1px solid #e4e6eb;">no badges</td></tr>
+    </table>
+  </section>
 
   <p style="margin-top:20px; font-size:13px; color:#8a8d91;">This page is the intern mock equivalent — static HTML served at <code>/deals-2026-08-12-live.html</code> (like the prior profile mock). Link this page from the Workplace draft instead of stale <code>artifacts/</code> from 2026-08-11. To view locally: <a href="http://localhost:3000/deals-2026-08-12-live.html">http://localhost:3000/deals-2026-08-12-live.html</a> — also available after Vercel deploy at <code>/deals-2026-08-12-live.html</code>.</p>
 </main>

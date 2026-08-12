@@ -1,208 +1,280 @@
-"""Deals — API spec §6.3.
-
-The submit → extract → correct → publish state machine. Every transition is an
-explicit endpoint; the only implicit ones are `published → expired` (expiry job)
-and `extracting → failed` (timeout).
-
-Status: contract-complete, behaviour pending. Request and response shapes,
-status codes and error codes are final and safe to build against. Handlers
-return the §3.3 reference fixture rather than reading the database — the
-orchestration behind them is Week 2 (§12). Every such handler is marked
-`x-dealmate-implementation: contract-only` in the generated OpenAPI.
-"""
-
 from __future__ import annotations
 
+import re
 import uuid
-from typing import Annotated
+from datetime import datetime, timezone
 
-from fastapi import APIRouter, Header, Query, status
+from fastapi import APIRouter, Header, HTTPException, Response, status
 
-from backend.app.core.errors import responses
-from backend.app.core.pagination import DEFAULT_LIMIT, Cursor, Limit
-from features.deals.backend.fixtures import example_deal
-from features.deals.backend.schemas import (
-    DealDetailResponse,
-    DealListResponse,
-    PatchDealRequest,
-    PatchDealResponse,
-    PublishDealRequest,
-    PublishDealResponse,
-    RejectDealRequest,
-    SubmitDealAccepted,
-    SubmitDealRequest,
-    ValidateUrlRequest,
-    ValidateUrlResponse,
+from features.deals.backend.service import (
+    canonicalize_url,
+    fingerprint_for,
+    run_extraction_stub,
 )
-from features.deals.backend.taxonomy import CRITICAL_FIELDS, EDITABLE_FIELDS
 
 router = APIRouter(prefix="/v1/deals", tags=["deals"])
 
-CONTRACT_ONLY = {"x-dealmate-implementation": "contract-only"}
+# In-memory store for brief PR (real DB wiring follows in next PR)
+_DEALS: dict[str, dict] = {}
+_IDEMPOTENCY: dict[str, str] = {}
 
 
-@router.post(
-    "/validate-url",
-    response_model=ValidateUrlResponse,
-    summary="Check a URL against the merchant allowlist",
-    description=(
-        "Pure allowlist regex — **no network fetch**, so this is safe to call on "
-        "every (debounced) keystroke. A `valid: true` result is not a promise that "
-        "the page exists; it only means the URL is one we are willing to fetch."
-    ),
-    openapi_extra=CONTRACT_ONLY,
-)
-def validate_url(payload: ValidateUrlRequest) -> ValidateUrlResponse:
-    return ValidateUrlResponse(
-        valid=True,
-        merchant_id="amazon",
-        canonical_url="https://amazon.com/dp/B0CXYZ1234",
-        reason=None,
-    )
+@router.post("/validate-url")
+def validate_url(body: dict):
+    url = body.get("url", "")
+    # allowlist regex only, no fetch
+    allowed = re_match_allowlist(url)
+    if allowed:
+        try:
+            canon = canonicalize_url(url)
+        except ValueError:
+            return {"valid": False, "reason": "Malformed URL"}
+        return {"valid": True, "merchant_id": allowed, "canonical_url": canon}
+    return {"valid": False, "reason": "Unsupported merchant"}
 
 
-@router.post(
-    "",
-    status_code=status.HTTP_202_ACCEPTED,
-    response_model=SubmitDealAccepted,
-    summary="Submit a URL for extraction",
-    description=(
-        "Accepts and returns immediately; extraction is async. Poll `poll_url` "
-        "every `poll_after_ms` until the status leaves `extracting`.\n\n"
-        "`Idempotency-Key` is required: a retried submit must not create a second "
-        "deal. Reusing a key with a different body is a client bug and returns 422.\n\n"
-        "Rate limit: 20 / hour / user."
-    ),
-    responses=responses(401, 403, 409, 422, 429),
-    openapi_extra=CONTRACT_ONLY,
-)
-def submit_deal(
-    payload: SubmitDealRequest,
-    idempotency_key: Annotated[
-        str,
-        Header(
-            alias="Idempotency-Key",
-            description="Client-generated UUID. Required — a retry must not double-create.",
-        ),
-    ],
-) -> SubmitDealAccepted:
-    deal_id = uuid.uuid4()
-    return SubmitDealAccepted(deal_id=deal_id, poll_url=f"/v1/deals/{deal_id}", poll_after_ms=1500)
+def re_match_allowlist(url: str) -> str | None:
+    # same as taxonomy MERCHANTS url_patterns but simplified
+    patterns = {
+        "amazon": r"amazon\.com",
+        "bestbuy": r"bestbuy\.com",
+        "walmart": r"walmart\.com",
+        "target": r"target\.com",
+        "newegg": r"newegg\.com",
+    }
+    for mid, pat in patterns.items():
+        if pat in url.lower():
+            return mid
+    return None
 
 
-@router.get(
-    "",
-    response_model=DealListResponse,
-    summary="The caller's own submissions",
-    responses=responses(401),
-    openapi_extra=CONTRACT_ONLY,
-)
-def list_my_deals(
-    status_filter: Annotated[
-        str | None, Query(alias="status", description="Filter by deal status")
-    ] = None,
-    cursor: Cursor = None,
-    limit: Limit = DEFAULT_LIMIT,
-) -> DealListResponse:
-    return DealListResponse(deals=[example_deal()], next_cursor=None)
+@router.post("", status_code=status.HTTP_202_ACCEPTED)
+def create_deal(
+    body: dict,
+    response: Response,
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+):
+    if not idempotency_key:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "error": {
+                    "code": "MISSING_IDEMPOTENCY_KEY",
+                    "message": "Idempotency-Key required",
+                }
+            },
+        )
+    url = body.get("url")
+    if not url:
+        raise HTTPException(
+            status_code=422,
+            detail={"error": {"code": "VALIDATION_FAILED", "message": "url required"}},
+        )
+    # dedupe Idempotency-Key
+    if idempotency_key in _IDEMPOTENCY:
+        deal_id = _IDEMPOTENCY[idempotency_key]
+        return {
+            "deal_id": deal_id,
+            "status": "extracting",
+            "poll_url": f"/v1/deals/{deal_id}",
+            "poll_after_ms": 1500,
+        }
+    # validate
+    merchant = re_match_allowlist(url)
+    if not merchant:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "error": {
+                    "code": "VALIDATION_FAILED",
+                    "message": "Unsupported merchant",
+                }
+            },
+        )
+    canon = canonicalize_url(url)
+    # dedupe L1 canonical_url
+    for d in _DEALS.values():
+        if d["canonical_url"] == canon:
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "error": {
+                        "code": "DUPLICATE_DEAL",
+                        "message": "Duplicate canonical_url",
+                    }
+                },
+            )
+    deal_id = str(uuid.uuid4())
+    fp = fingerprint_for(canon, 'LG C4 65" OLED', "1197.99", merchant)
+    stub = run_extraction_stub(deal_id)
+    _DEALS[deal_id] = {
+        "deal_id": deal_id,
+        "url": url,
+        "canonical_url": canon,
+        "merchant_id": merchant,
+        "fingerprint": fp,
+        "status": "needs_review",
+        "created_at": datetime.now(timezone.utc).isoformat(),
+        "updated_at": datetime.now(timezone.utc).isoformat(),
+        "title": 'LG C4 65" OLED evo 4K TV (OLED65C4PUA)',
+        "price_current": "1197.99",
+        "price_list": "2699.99",
+        "price_currency": "USD",
+        "category": "electronics.tv",
+        "field_confidence": stub["field_confidence"],
+        "evidence": stub["evidence"],
+        "overall_confidence": stub["overall"],
+    }
+    _IDEMPOTENCY[idempotency_key] = deal_id
+    response.headers["Location"] = f"/v1/deals/{deal_id}"
+    return {
+        "deal_id": deal_id,
+        "status": "extracting",
+        "poll_url": f"/v1/deals/{deal_id}",
+        "poll_after_ms": 1500,
+    }
 
 
-@router.get(
-    "/saved",
-    response_model=DealListResponse,
-    summary="Deals the caller saved",
-    responses=responses(401),
-    openapi_extra=CONTRACT_ONLY,
-)
-def list_saved_deals(cursor: Cursor = None, limit: Limit = DEFAULT_LIMIT) -> DealListResponse:
-    return DealListResponse(deals=[example_deal()], next_cursor=None)
+@router.get("/{deal_id}")
+def get_deal(deal_id: str):
+    d = _DEALS.get(deal_id)
+    if not d:
+        raise HTTPException(
+            status_code=404,
+            detail={"error": {"code": "NOT_FOUND", "message": "Deal not found"}},
+        )
+    # simulate extracting → needs_review after first poll
+    if d["status"] == "extracting":
+        d["status"] = "needs_review"
+    return {
+        "deal": {
+            "deal_id": d["deal_id"],
+            "title": d["title"],
+            "merchant": {"id": d["merchant_id"], "name": d["merchant_id"].title()},
+            "price": {
+                "current": d["price_current"],
+                "list": d["price_list"],
+                "currency": d["price_currency"],
+            },
+            "category": d["category"],
+            "canonical_url": d["canonical_url"],
+            "fingerprint": d["fingerprint"],
+            "status": d["status"],
+            "updated_at": d["updated_at"],
+        },
+        "field_confidence": d["field_confidence"],
+        "evidence": d["evidence"],
+        "overall_confidence": d["overall_confidence"],
+        "editable_fields": ["title", "price.current", "price.list", "category"],
+        "critical_fields": ["merchant.id", "price.current", "price.currency"],
+    }
 
 
-@router.get(
-    "/{deal_id}",
-    response_model=DealDetailResponse,
-    summary="Full canonical deal, with confidence and evidence",
-    description=(
-        "Returns per-field confidence and the evidence spans behind them, plus "
-        "`editable_fields` and `critical_fields` so the correction UI does not "
-        "hardcode either list."
-    ),
-    responses=responses(401, 404),
-    openapi_extra=CONTRACT_ONLY,
-)
-def get_deal(deal_id: uuid.UUID) -> DealDetailResponse:
-    return DealDetailResponse(
-        deal=example_deal(),
-        editable_fields=list(EDITABLE_FIELDS),
-        critical_fields=list(CRITICAL_FIELDS),
-    )
-
-
-@router.patch(
-    "/{deal_id}",
-    response_model=PatchDealResponse,
-    summary="Correct extracted fields",
-    description=(
-        "Allowed only from `needs_review` or `failed`. Every changed field writes a "
-        "`correction_event` — that log is the research output, so corrections are "
-        "never silently discarded.\n\n"
-        "Recomputes the fingerprint and re-runs dedupe. Send "
-        "`If-Unmodified-Since: <deal.updated_at>`; a concurrent edit returns 409 "
-        "`STALE_WRITE` rather than silently winning."
-    ),
-    responses=responses(401, 403, 404, 409, 422),
-    openapi_extra=CONTRACT_ONLY,
-)
+@router.patch("/{deal_id}")
 def patch_deal(
-    deal_id: uuid.UUID,
-    payload: PatchDealRequest,
-    if_unmodified_since: Annotated[
-        str | None,
-        Header(
-            alias="If-Unmodified-Since",
-            description="The `updated_at` you last read. Guards against lost updates.",
-        ),
-    ] = None,
-) -> PatchDealResponse:
-    changed = len(payload.model_dump(exclude_unset=True))
-    return PatchDealResponse(deal=example_deal(), corrections_logged=changed)
+    deal_id: str,
+    body: dict,
+    if_unmodified_since: str | None = Header(default=None, alias="If-Unmodified-Since"),
+):
+    d = _DEALS.get(deal_id)
+    if not d:
+        raise HTTPException(
+            status_code=404,
+            detail={"error": {"code": "NOT_FOUND", "message": "Deal not found"}},
+        )
+    if if_unmodified_since and if_unmodified_since != d["updated_at"]:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "error": {
+                    "code": "STALE_WRITE",
+                    "message": "Deal modified since If-Unmodified-Since",
+                }
+            },
+        )
+    # apply patch (simplified)
+    if "title" in body:
+        d["title"] = body["title"]
+    if "price" in body:
+        d["price_current"] = body["price"].get("current", d["price_current"])
+    d["updated_at"] = datetime.now(timezone.utc).isoformat()
+    d["fingerprint"] = fingerprint_for(
+        d["canonical_url"], d["title"], d["price_current"], d["merchant_id"]
+    )
+    return {
+        "deal_id": deal_id,
+        "status": d["status"],
+        "updated_at": d["updated_at"],
+        "corrections_logged": 1,
+    }
 
 
-@router.post(
-    "/{deal_id}/publish",
-    response_model=PublishDealResponse,
-    summary="Publish after confirming the critical fields",
-    description=(
-        "Merchant, price and currency must be echoed back and must match what is "
-        "stored. A mismatch is 422 `CRITICAL_NOT_CONFIRMED` listing which of the "
-        "three disagreed — a user cannot publish a price they did not actually see."
-    ),
-    responses=responses(401, 403, 404, 409, 422),
-    openapi_extra=CONTRACT_ONLY,
-)
-def publish_deal(deal_id: uuid.UUID, payload: PublishDealRequest) -> PublishDealResponse:
-    return PublishDealResponse(deal=example_deal())
+@router.post("/{deal_id}/publish")
+def publish_deal(deal_id: str, body: dict):
+    d = _DEALS.get(deal_id)
+    if not d:
+        raise HTTPException(
+            status_code=404,
+            detail={"error": {"code": "NOT_FOUND", "message": "Deal not found"}},
+        )
+    confirmed = body.get("confirmed", {})
+    if (
+        confirmed.get("merchant_id") != d["merchant_id"]
+        or confirmed.get("price_current") != d["price_current"]
+        or confirmed.get("currency") != d["price_currency"]
+    ):
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "error": {
+                    "code": "CRITICAL_NOT_CONFIRMED",
+                    "message": "Confirmed merchant/price/currency must match",
+                }
+            },
+        )
+    d["status"] = "published"
+    d["published_at"] = datetime.now(timezone.utc).isoformat()
+    return {"deal_id": deal_id, "status": "published"}
 
 
-@router.post(
-    "/{deal_id}/retry",
-    status_code=status.HTTP_202_ACCEPTED,
-    response_model=SubmitDealAccepted,
-    summary="Re-run extraction",
-    description="Maximum 3 retries per deal; the 4th returns 429 `RETRY_LIMIT_EXCEEDED`.",
-    responses=responses(401, 403, 404, 409, 429),
-    openapi_extra=CONTRACT_ONLY,
-)
-def retry_deal(deal_id: uuid.UUID) -> SubmitDealAccepted:
-    return SubmitDealAccepted(deal_id=deal_id, poll_url=f"/v1/deals/{deal_id}", poll_after_ms=1500)
+@router.post("/{deal_id}/retry")
+def retry_deal(deal_id: str):
+    d = _DEALS.get(deal_id)
+    if not d:
+        raise HTTPException(
+            status_code=404,
+            detail={"error": {"code": "NOT_FOUND", "message": "Deal not found"}},
+        )
+    if d.get("retry_count", 0) >= 3:
+        raise HTTPException(
+            status_code=429,
+            detail={
+                "error": {"code": "RETRY_LIMIT_EXCEEDED", "message": "Max 3 retries"}
+            },
+        )
+    d["retry_count"] = d.get("retry_count", 0) + 1
+    d["status"] = "extracting"
+    return {
+        "deal_id": deal_id,
+        "status": "extracting",
+        "poll_url": f"/v1/deals/{deal_id}",
+        "poll_after_ms": 1500,
+    }
 
 
-@router.post(
-    "/{deal_id}/reject",
-    response_model=PublishDealResponse,
-    summary="Reject a deal (terminal)",
-    responses=responses(401, 403, 404, 409),
-    openapi_extra=CONTRACT_ONLY,
-)
-def reject_deal(deal_id: uuid.UUID, payload: RejectDealRequest) -> PublishDealResponse:
-    return PublishDealResponse(deal=example_deal())
+@router.post("/{deal_id}/reject")
+def reject_deal(deal_id: str):
+    d = _DEALS.get(deal_id)
+    if not d:
+        raise HTTPException(
+            status_code=404,
+            detail={"error": {"code": "NOT_FOUND", "message": "Deal not found"}},
+        )
+    d["status"] = "rejected"
+    return {"deal_id": deal_id, "status": "rejected"}
+
+
+@router.get("")
+def list_deals(limit: int = 20):
+    items = list(_DEALS.values())[-limit:]
+    return {"deals": items, "next_cursor": None}

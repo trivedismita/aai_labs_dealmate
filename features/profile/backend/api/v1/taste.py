@@ -33,6 +33,10 @@ from features.deals.backend.taxonomy import (
     MERCHANT_IDS,
 )
 from features.profile.backend.models import TasteProfile
+from features.profile.backend.embedding import (
+    compute_explicit_vector,
+    compute_taste_vector,
+)
 from features.profile.backend.schemas import (
     RecomputeResponse,
     TasteProfileOut,
@@ -253,14 +257,24 @@ def put_taste(
             vector_updated=True,
         )
 
-    # Real DB upsert — normalize to lower case for consistent storage
+    # Real DB upsert — deterministic embedding (T283887743)
     try:
         existing = db.get(TasteProfile, user.id)
-        dummy_vector = [0.1] * VECTOR_DIM
         lower_cats = [s.lower() for s in payload.categories]
         lower_attrs = [s.lower() for s in payload.attributes]
         lower_brands = [s.lower() for s in payload.brands]
         lower_merchants = [s.lower() for s in payload.merchants]
+        explicit_vec = compute_explicit_vector(
+            lower_cats,
+            lower_attrs,
+            lower_brands,
+            lower_merchants,
+            payload.price_range.min,
+            payload.price_range.max,
+            payload.price_range.currency,
+            payload.budget_preference,
+        )
+        taste_vec = compute_taste_vector(explicit_vec, None)
         if existing is None:
             row = TasteProfile(
                 user_id=user.id,
@@ -272,8 +286,8 @@ def put_taste(
                 price_max=_to_price_decimal(payload.price_range.max),
                 currency=payload.price_range.currency,
                 budget_preference=payload.budget_preference,
-                explicit_vector=dummy_vector,  # type: ignore
-                taste_vector=dummy_vector,  # type: ignore
+                explicit_vector=explicit_vec,  # type: ignore
+                taste_vector=taste_vec,  # type: ignore
                 updated_at=utcnow(),
                 version=1,
             )
@@ -287,8 +301,8 @@ def put_taste(
             existing.price_max = _to_price_decimal(payload.price_range.max)  # type: ignore
             existing.currency = payload.price_range.currency  # type: ignore
             existing.budget_preference = payload.budget_preference  # type: ignore
-            existing.explicit_vector = dummy_vector  # type: ignore
-            existing.taste_vector = dummy_vector  # type: ignore
+            existing.explicit_vector = explicit_vec  # type: ignore
+            existing.taste_vector = taste_vec  # type: ignore
             existing.updated_at = utcnow()  # type: ignore
             existing.version = (existing.version or 0) + 1  # type: ignore
 

@@ -43,13 +43,14 @@ export function ProfileForm({ mode }: ProfileFormProps) {
 
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    // 1P hardened: require 3 cats + valid price range + 1 merchant (was bypassable OR)
     if (!isProfileComplete(profile)) {
-      setError('Choose at least 3 categories, or choose 1 category with a valid price range.');
+      setError('Choose at least 3 categories, set min < max price, and pick at least 1 merchant.');
       setMessage('');
       return;
     }
-    if (profile.priceMax <= profile.priceMin) {
-      setError('Maximum price must be greater than minimum price.');
+    if (profile.priceMax <= profile.priceMin || profile.priceMin < 0 || profile.priceMax > 100000) {
+      setError('Maximum price must be greater than minimum price (0-100000).');
       setMessage('');
       return;
     }

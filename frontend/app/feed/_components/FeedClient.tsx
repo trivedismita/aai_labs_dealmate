@@ -3,8 +3,8 @@
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 import type { DealUI, FeedTab, Personalization, SortBy } from "../_lib/types";
-import { sendEvents } from "../_lib/api";
-import { timeGreeting } from "../_lib/mappers";
+import { fetchFeedFromApi, sendEvents } from "../_lib/api";
+import { timeGreeting, mapCanonicalToDealUI } from "../_lib/mappers";
 import { applyFilters, DEFAULT_FILTERS } from "../_lib/filters";
 import { getSavedOverrides, setSavedOverride, makeEvent } from "../_lib/savedDeals";
 import { getDisplayName } from "../../../lib/profile";
@@ -21,6 +21,8 @@ interface FeedClientProps {
 export function FeedClient({ initialDeals, personalization, needsOnboarding }: FeedClientProps) {
   const router = useRouter();
   const [deals, setDeals] = useState<DealUI[]>(initialDeals);
+  const [currentPersonalization, setCurrentPersonalization] = useState<Personalization>(personalization);
+  const [currentNeedsOnboarding, setCurrentNeedsOnboarding] = useState(needsOnboarding);
   const [tab, setTab] = useState<FeedTab>("for_you");
   const [sortBy, setSortBy] = useState<SortBy>("relevance");
   // Time-of-day greeting is client-local; SSR may differ, suppressed on the h1.
@@ -34,6 +36,16 @@ export function FeedClient({ initialDeals, personalization, needsOnboarding }: F
       const overrides = getSavedOverrides();
       return prev.map((d) => ({ ...d, isSaved: overrides[d.id] ?? d.isSaved }));
     });
+    // Re-validate personalization client-side with real API cookies.
+    // Server component may have rendered fallback without cookies; client has them.
+    void (async () => {
+      const apiFeed = await fetchFeedFromApi({});
+      if (apiFeed) {
+        setDeals(apiFeed.deals.map(mapCanonicalToDealUI));
+        setCurrentPersonalization(apiFeed.personalization);
+        setCurrentNeedsOnboarding(apiFeed.needs_onboarding);
+      }
+    })();
   }, []);
 
   function handleSave(id: string) {
@@ -87,7 +99,7 @@ export function FeedClient({ initialDeals, personalization, needsOnboarding }: F
         </div>
       </div>
 
-      {needsOnboarding && <OnboardingBanner onAction={() => router.push('/onboarding')} />}
+      {currentNeedsOnboarding && <OnboardingBanner onAction={() => router.push('/onboarding')} />}
 
       {/* Filter bar below hero */}
       <ForYouTabs
@@ -102,7 +114,7 @@ export function FeedClient({ initialDeals, personalization, needsOnboarding }: F
         <EmptyState />
       ) : (
         <>
-          {personalization === "fallback_popular" && !needsOnboarding && (
+          {currentPersonalization === "fallback_popular" && !currentNeedsOnboarding && (
             <p className="mb-4 text-[13px] text-ink-secondary">
               Showing popular deals while your taste profile loads.
             </p>

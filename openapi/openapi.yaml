@@ -213,6 +213,15 @@ paths:
       summary: Read the taste profile
       description: Empty arrays mean onboarding was skipped, not that the read failed.
       operationId: get_taste_v1_users_me_taste_get
+      parameters:
+      - name: dealmate_session
+        in: cookie
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Dealmate Session
       responses:
         '200':
           description: Successful Response
@@ -226,6 +235,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
       x-dealmate-implementation: contract-only
     put:
       tags:
@@ -238,12 +253,29 @@ paths:
         Unknown slugs and `max < min` are 422. Writing the profile recomputes the explicit vector, which
         is also the drift anchor for behavioural nudges (§F5).'
       operationId: put_taste_v1_users_me_taste_put
+      parameters:
+      - name: X-CSRF-Token
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: X-Csrf-Token
+      - name: dealmate_session
+        in: cookie
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Dealmate Session
       requestBody:
+        required: true
         content:
           application/json:
             schema:
               $ref: '#/components/schemas/UpdateTasteProfileRequest'
-        required: true
       responses:
         '200':
           description: Successful Response
@@ -278,6 +310,15 @@ paths:
       description: The nudge job runs nightly, which gives roughly three cycles before demo. This endpoint
         makes the behavioural loop demonstrable without waiting for 02:00 UTC.
       operationId: recompute_taste_v1_users_me_taste_recompute_post
+      parameters:
+      - name: dealmate_session
+        in: cookie
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Dealmate Session
       responses:
         '200':
           description: Successful Response
@@ -297,6 +338,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
       x-dealmate-implementation: contract-only
   /v1/taxonomy:
     get:
@@ -861,6 +908,14 @@ paths:
           default: 20
           title: Limit
         description: Page size. Max 50.
+      - name: dealmate_session
+        in: cookie
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Dealmate Session
       responses:
         '200':
           description: Successful Response
@@ -2012,7 +2067,7 @@ components:
         password:
           type: string
           maxLength: 256
-          minLength: 8
+          minLength: 12
           title: Password
           description: Hashed with argon2id. Never returned, never logged, never echoed in an error.
         display_name:

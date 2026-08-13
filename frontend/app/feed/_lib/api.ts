@@ -1,8 +1,9 @@
 import type { FeedResponse, EventPayload } from "./types";
 import { MOCK_DEALS } from "./mockDeals";
+import { buildApiUrl } from "../../../lib/api";
 
-// Data boundary. Today: mock shaped exactly like GET /v1/feed (API spec §6.4).
-// Later: only this file changes to call the real endpoint.
+// Data boundary. Tries real GET /v1/feed first, falls back to mock so
+// `TestClient` without DB and local dev without backend still render.
 
 const PAGE_SIZE = 20;
 
@@ -31,8 +32,58 @@ export async function fetchFeed(opts: {
   };
 }
 
+export async function fetchFeedFromApi(opts: {
+  cursor?: string | null;
+  limit?: number;
+  cookieHeader?: string;
+}): Promise<FeedResponse | null> {
+  try {
+    const params = new URLSearchParams();
+    if (opts.cursor) params.set("cursor", opts.cursor);
+    if (opts.limit) params.set("limit", String(opts.limit));
+    const url = buildApiUrl(`/v1/feed${params.toString() ? "?" + params.toString() : ""}`);
+    const headers: Record<string, string> = {};
+    if (opts.cookieHeader) headers["Cookie"] = opts.cookieHeader;
+    const res = await fetch(url, {
+      headers,
+      credentials: "include",
+      cache: "no-store",
+    });
+    if (!res.ok) return null;
+    const data = (await res.json()) as FeedResponse;
+    // Basic shape guard: deals must be array
+    if (!Array.isArray((data as unknown as { deals: unknown }).deals)) return null;
+    return data;
+  } catch {
+    return null;
+  }
+}
+
 export async function sendEvents(events: EventPayload[]): Promise<{ accepted: number }> {
   // POST /v1/events accepts batches of <= 20. Mock just acknowledges.
   await new Promise((r) => setTimeout(r, 100));
   return { accepted: Math.min(events.length, 20) };
+}
+
+export async function sendEventsToApi(events: EventPayload[], cookieHeader?: string): Promise<{ accepted: number } | null> {
+  try {
+    const url = buildApiUrl("/v1/events");
+    const headers: Record<string, string> = { "Content-Type": "application/json" };
+    if (cookieHeader) headers["Cookie"] = cookieHeader;
+    // CSRF if available
+    if (typeof document !== "undefined") {
+      const m = document.cookie.match(/(?:^|; )dealmate_csrf=([^;]*)/);
+      if (m) headers["X-CSRF-Token"] = decodeURIComponent(m[1]);
+    }
+    const res = await fetch(url, {
+      method: "POST",
+      headers,
+      credentials: "include",
+      body: JSON.stringify({ events }),
+    });
+    if (!res.ok) return null;
+    return (await res.json()) as { accepted: number };
+  } catch {
+    return null;
+  }
 }

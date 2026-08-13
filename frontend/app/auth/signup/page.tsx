@@ -4,7 +4,19 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { FormEvent, useState } from 'react';
 import { DealmateWordmark } from '../../../components/DealmateWordmark';
-import { saveProfile } from '../../../lib/profile';
+import { buildApiUrl } from '../../../lib/api';
+
+interface AuthApiResponse {
+  error?: {
+    message?: string;
+  };
+}
+
+function getCsrfToken(): string | null {
+  if (typeof document === 'undefined') return null;
+  const match = document.cookie.match(/(?:^|;\s*)dealmate_csrf=([^;]+)/);
+  return match ? decodeURIComponent(match[1]) : null;
+}
 
 export default function SignupPage() {
   const router = useRouter();
@@ -12,12 +24,7 @@ export default function SignupPage() {
   const [displayName, setDisplayName] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
-
-    function getCsrfToken(): string | null {
-    if (typeof document === 'undefined') return null;
-    const match = document.cookie.match(/(?:^|;\\s*)dealmate_csrf=([^;]+)/);
-    return match ? decodeURIComponent(match[1]) : null;
-  }
+  const [isSubmitting, setIsSubmitting] = useState(false);
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -25,34 +32,37 @@ export default function SignupPage() {
       setError('Enter a valid email address.');
       return;
     }
-    // 1P hardened: sync with backend MIN_PASSWORD_LENGTH 12 per fb5ef93
     if (password.length < 12) {
       setError('Use at least 12 characters for the password.');
       return;
     }
+
+    setError('');
+    setIsSubmitting(true);
     try {
-      // Try backend when available (contract-complete after 0d54b42), fallback to localStorage mirror
       const csrf = getCsrfToken();
-      const resp = await fetch('/v1/users', {
+      const response = await fetch(buildApiUrl('/v1/users'), {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
           ...(csrf ? { 'x-csrf-token': csrf } : {}),
         },
-        body: JSON.stringify({ email, display_name: displayName || email.split('@')[0], password }),
+        credentials: 'include',
+        body: JSON.stringify({ email, display_name: displayName || null, password }),
       });
-      if (!resp.ok && resp.status !== 404) {
-        const data = await resp.json().catch(() => ({}));
-        if (data?.error?.message) {
-          setError(data.error.message);
-          return;
-        }
+      const data = (await response.json()) as AuthApiResponse;
+
+      if (!response.ok) {
+        setError(data.error?.message || 'Unable to create account.');
+        return;
       }
+
+      router.push('/onboarding');
     } catch {
-      // Backend not yet implemented at 30d4b65 (contract-only), fall through to localStorage mirror
+      setError('Unable to reach the signup service.');
+    } finally {
+      setIsSubmitting(false);
     }
-    saveProfile({ email, displayName: displayName || email.split('@')[0] });
-    router.push('/onboarding');
   }
 
   return (
@@ -128,8 +138,11 @@ export default function SignupPage() {
                   {error}
                 </p>
               )}
-              <button className="mt-1 h-11 rounded-full bg-fb px-5 text-sm font-bold text-white shadow-[0_3px_12px_rgba(8,102,255,0.28)] hover:bg-fb-hover">
-                Continue to onboarding
+              <button
+                disabled={isSubmitting}
+                className="mt-1 h-11 rounded-full bg-fb px-5 text-sm font-bold text-white shadow-[0_3px_12px_rgba(8,102,255,0.28)] hover:bg-fb-hover disabled:cursor-not-allowed disabled:opacity-65"
+              >
+                {isSubmitting ? 'Creating account…' : 'Create account'}
               </button>
             </div>
           </form>

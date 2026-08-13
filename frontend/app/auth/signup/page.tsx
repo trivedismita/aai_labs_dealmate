@@ -4,7 +4,20 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { FormEvent, useState } from 'react';
 import { DealmateWordmark } from '../../../components/DealmateWordmark';
+import { buildApiUrl } from '../../../lib/api';
 import { saveProfile } from '../../../lib/profile';
+
+interface AuthApiResponse {
+  error?: {
+    message?: string;
+  };
+}
+
+function getCsrfToken(): string | null {
+  if (typeof document === 'undefined') return null;
+  const match = document.cookie.match(/(?:^|;\s*)dealmate_csrf=([^;]+)/);
+  return match ? decodeURIComponent(match[1]) : null;
+}
 
 export default function SignupPage() {
   const router = useRouter();
@@ -12,10 +25,11 @@ export default function SignupPage() {
   const [displayName, setDisplayName] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
+  const [isSubmitting, setIsSubmitting] = useState(false);
 
-    function getCsrfToken(): string | null {
+  function getCsrfToken(): string | null {
     if (typeof document === 'undefined') return null;
-    const match = document.cookie.match(/(?:^|;\\s*)dealmate_csrf=([^;]+)/);
+    const match = document.cookie.match(/(?:^|;\s*)dealmate_csrf=([^;]+)/);
     return match ? decodeURIComponent(match[1]) : null;
   }
 
@@ -30,26 +44,35 @@ export default function SignupPage() {
       setError('Use at least 12 characters for the password.');
       return;
     }
+    setError('');
+    setIsSubmitting(true);
     try {
-      // Try backend when available (contract-complete after 0d54b42), fallback to localStorage mirror
       const csrf = getCsrfToken();
-      const resp = await fetch('/v1/users', {
+      const resp = await fetch(buildApiUrl('/v1/users'), {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
           ...(csrf ? { 'x-csrf-token': csrf } : {}),
         },
+        credentials: 'include',
         body: JSON.stringify({ email, display_name: displayName || email.split('@')[0], password }),
       });
       if (!resp.ok && resp.status !== 404) {
-        const data = await resp.json().catch(() => ({}));
-        if (data?.error?.message) {
-          setError(data.error.message);
-          return;
-        }
+        const data = (await resp.json().catch(() => ({}))) as AuthApiResponse;
+        setError(data.error?.message || 'Unable to create account.');
+        return;
       }
+
+      // Sync header with session: persist display_name/email so UserMenu shows correct initial (not hard-coded K)
+      saveProfile({ displayName: displayName || email.split('@')[0], email });
+
+      router.push('/onboarding');
+      return;
     } catch {
-      // Backend not yet implemented at 30d4b65 (contract-only), fall through to localStorage mirror
+      setError('Unable to reach the signup service.');
+      // fall through to localStorage mirror so onboarding still works when backend is contract-only (pre-0d54b42)
+    } finally {
+      setIsSubmitting(false);
     }
     saveProfile({ email, displayName: displayName || email.split('@')[0] });
     router.push('/onboarding');
@@ -128,8 +151,11 @@ export default function SignupPage() {
                   {error}
                 </p>
               )}
-              <button className="mt-1 h-11 rounded-full bg-fb px-5 text-sm font-bold text-white shadow-[0_3px_12px_rgba(8,102,255,0.28)] hover:bg-fb-hover">
-                Continue to onboarding
+              <button
+                disabled={isSubmitting}
+                className="mt-1 h-11 rounded-full bg-fb px-5 text-sm font-bold text-white shadow-[0_3px_12px_rgba(8,102,255,0.28)] hover:bg-fb-hover disabled:opacity-60"
+              >
+                {isSubmitting ? 'Creating…' : 'Continue to onboarding'}
               </button>
             </div>
           </form>

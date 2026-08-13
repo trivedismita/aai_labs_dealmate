@@ -120,7 +120,60 @@ export interface Filters {
   sortBy: SortBy;
 }
 
-export type FeedTab = "for_you" | "following" | "saved";
+export type FeedTab = "for_you" | "following" | "saved" | "alerts";
+
+// Alerts – mirrors API spec §6.6, DB alerts table §4.7
+
+export type AlertStatus = "active" | "paused";
+
+export interface ParsedAlert {
+  category: string | null; // e.g. "apparel.shoes", from taxonomy – null when unknown
+  attributes: string[]; // e.g. ["running"], from taxonomy
+  max_price: number | null;
+  currency: string | null; // ISO-4217, MVP USD only
+  brand?: string | null;
+}
+
+export interface AlertConfidence {
+  category: number; // 0..1
+  attributes: number;
+  max_price: number;
+}
+
+export interface AlertAmbiguity {
+  field: "category" | "attributes" | "max_price" | "brand" | "general";
+  snippet: string; // raw piece user typed
+  reason: string; // human-readable, e.g. "We weren't sure about 'cheap'"
+}
+
+export interface ParseAlertResponse {
+  parsed: ParsedAlert;
+  confidence: AlertConfidence;
+  ambiguities: AlertAmbiguity[];
+}
+
+export interface AlertRow {
+  id: string; // uuid
+  raw_nl_input: string;
+  parsed: ParsedAlert;
+  confidence: AlertConfidence;
+  ambiguities: AlertAmbiguity[];
+  status: AlertStatus;
+  scope: string; // default "new_deals_only"
+  match_count: number;
+  new_count?: number; // client-computed from matched_at vs lastViewed
+  created_at: string;
+  updated_at: string;
+  // Latest matched deals (canonical shape, mapped to DealUI for display)
+  matches_preview: DealUI[];
+}
+
+export interface AlertMatch {
+  alert_id: string;
+  deal_id: string;
+  matched_at: string;
+  deal: DealUI;
+}
 
 export interface EventPayload {
   deal_id: string;

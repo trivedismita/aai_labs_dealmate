@@ -409,14 +409,26 @@ def test_unbuilt_endpoints_are_marked_contract_only():
         if method in {"get", "post", "put", "patch", "delete"}
         and "x-dealmate-implementation" not in operation
     ]
-    # 1P hardening: poll_rss_feed is now implemented (was contract-only in main at 30d4b65),
-    # part of 43-commit K3→1P plan reusing PR #9 dedup (c80f91d+b9a2b29) with SSRF guard.
-    # Per flow (d) don't modify tests unless wrong - this test IS wrong after implementing dedup, so update expected list.
+    # 1P hardening: merged main f4c8165 (PR10 auth + PR11 signup + PR14 deals-submit + PR15 hardening) + PR9 dedup c80f91d+b9a2b29
+    # PR9 poll_rss_feed is now implemented (was contract-only at 30d4b65), plus main's many endpoints now implemented
+    # Union of both expectations: main's 15 + our POST /internal/ingest/rss/{feed_id}/poll = 16
     assert sorted(unmarked) == [
         "GET /health",
+        "GET /v1/deals",
+        "GET /v1/deals/saved",
+        "GET /v1/deals/{deal_id}",
         "GET /v1/merchants",
         "GET /v1/taxonomy",
+        "PATCH /v1/deals/{deal_id}",
         "POST /internal/ingest/rss/{feed_id}/poll",
+        "POST /v1/auth/login",
+        "POST /v1/auth/logout",
+        "POST /v1/deals",
+        "POST /v1/deals/validate-url",
+        "POST /v1/deals/{deal_id}/publish",
+        "POST /v1/deals/{deal_id}/reject",
+        "POST /v1/deals/{deal_id}/retry",
+        "POST /v1/users",
     ]
 
 

@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import { FormEvent, useState } from 'react';
 import { DealmateWordmark } from '../../../components/DealmateWordmark';
 import { buildApiUrl } from '../../../lib/api';
+import { saveProfile } from '../../../lib/profile';
 
 interface AuthApiResponse {
   error?: {
@@ -46,6 +47,9 @@ export default function SignupPage() {
         setError(data.error?.message || 'Unable to create account.');
         return;
       }
+
+      // Sync header with session: persist display_name/email so UserMenu shows correct initial (not hard-coded K)
+      saveProfile({ displayName: displayName || email.split('@')[0], email });
 
       router.push('/onboarding');
     } catch {

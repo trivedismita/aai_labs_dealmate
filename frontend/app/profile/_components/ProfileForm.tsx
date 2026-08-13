@@ -37,11 +37,49 @@ export function ProfileForm({ mode }: ProfileFormProps) {
   const [error, setError] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [attrInput, setAttrInput] = useState('');
+  const [categoryOptions, setCategoryOptions] = useState(CATEGORY_OPTIONS);
+  const [merchantOptions, setMerchantOptions] = useState(MERCHANT_OPTIONS);
+  const [attributeOptions, setAttributeOptions] = useState(ATTRIBUTE_OPTIONS);
 
   useEffect(() => {
     const existing = getProfile();
     // eslint-disable-next-line react-hooks/set-state-in-effect -- hydrate client-only localStorage profile after mount
     setProfile(buildProfile({ ...existing, timezone: existing?.timezone || getLocalTimezone() }));
+  }, []);
+
+  // Wire chips to backend taxonomy/merchants allowlists (T283887743) with hardcoded fallback
+  useEffect(() => {
+    let cancelled = false;
+    async function loadTaxonomy() {
+      try {
+        const [taxRes, merchRes] = await Promise.all([
+          fetch(buildApiUrl('/v1/taxonomy'), { cache: 'no-store', credentials: 'include' }),
+          fetch(buildApiUrl('/v1/merchants'), { cache: 'no-store', credentials: 'include' }),
+        ]);
+        if (!cancelled && taxRes.ok) {
+          const data = await taxRes.json();
+          const leaves = (data.categories || []).filter((c: { parent: string | null }) => c.parent !== null);
+          if (leaves.length) {
+            setCategoryOptions(leaves.slice(0, 12).map((c: { slug: string; label: string }) => ({ id: c.slug, label: c.label })));
+          }
+          const attrs = (data.attributes || []).map((a: { slug: string }) => a.slug);
+          if (attrs.length) setAttributeOptions(attrs);
+        }
+        if (!cancelled && merchRes.ok) {
+          const mData = await merchRes.json();
+          const enabled = (mData.merchants || []).filter((m: { enabled: boolean }) => m.enabled);
+          if (enabled.length) {
+            setMerchantOptions(enabled.map((m: { id: string; name: string }) => ({ id: m.id, label: m.name })));
+          }
+        }
+      } catch {
+        // fallback to hardcoded CATEGORY_OPTIONS/MERCHANT_OPTIONS/ATTRIBUTE_OPTIONS
+      }
+    }
+    void loadTaxonomy();
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   function updateProfile(partial: Partial<TasteProfile>) {
@@ -214,7 +252,7 @@ export function ProfileForm({ mode }: ProfileFormProps) {
               <h2 className="font-display text-2xl font-semibold text-ink">Categories</h2>
               <p className="mt-1 text-sm text-ink-secondary">Choose at least 3.</p>
               <div className="mt-4 flex flex-wrap gap-2">
-                {CATEGORY_OPTIONS.map((category) => {
+                {categoryOptions.map((category) => {
                   const selected = profile.categories.includes(category.id);
                   return (
                     <button
@@ -282,7 +320,7 @@ export function ProfileForm({ mode }: ProfileFormProps) {
                 )}
               </div>
               <div className="mt-2 flex flex-wrap gap-1">
-                {ATTRIBUTE_OPTIONS.map((a) => (
+                {attributeOptions.map((a) => (
                   <button
                     key={a}
                     type="button"
@@ -363,7 +401,7 @@ export function ProfileForm({ mode }: ProfileFormProps) {
             <section className="rounded-3xl bg-white/70 p-4 md:p-5">
               <h2 className="font-display text-2xl font-semibold text-ink">Merchants</h2>
               <div className="mt-4 flex flex-wrap gap-2">
-                {MERCHANT_OPTIONS.map((merchant) => {
+                {merchantOptions.map((merchant) => {
                   const selected = profile.merchants.includes(merchant.id);
                   return (
                     <button
@@ -441,7 +479,7 @@ export function ProfileForm({ mode }: ProfileFormProps) {
                 <h2 className="font-display text-2xl font-semibold text-ink">Step 1 — Categories (multi-select)</h2>
                 <p className="mt-1 text-sm text-ink-secondary">Choose at least 3 to personalize your feed.</p>
                 <div className="mt-4 flex flex-wrap gap-2">
-                  {CATEGORY_OPTIONS.map((category) => {
+                  {categoryOptions.map((category) => {
                     const selected = profile.categories.includes(category.id);
                     return (
                       <button
@@ -458,7 +496,7 @@ export function ProfileForm({ mode }: ProfileFormProps) {
                     );
                   })}
                 </div>
-                <p className="mt-3 text-xs text-ink-secondary">{profile.categories.length}/8 selected {profile.categories.length >= 3 ? '✓' : '(need 3+ or 1+price)'}</p>
+                <p className="mt-3 text-xs text-ink-secondary">{profile.categories.length}/{categoryOptions.length} selected {profile.categories.length >= 3 ? '✓' : '(need 3+ or 1+price)'}</p>
               </section>
               <section className="rounded-3xl bg-white/70 p-4 md:p-5">
                 <h2 className="font-display text-xl font-semibold text-ink">Attributes (typeahead, from deal enum)</h2>
@@ -502,7 +540,7 @@ export function ProfileForm({ mode }: ProfileFormProps) {
                   )}
                 </div>
                 <div className="mt-2 flex flex-wrap gap-1">
-                  {ATTRIBUTE_OPTIONS.map((a) => (
+                  {attributeOptions.map((a) => (
                     <button key={a} type="button" onClick={() => { if (!profile.attributes.includes(a)) updateProfile({ attributes: [...profile.attributes, a] }); }} className="rounded-full border border-border bg-white px-2.5 py-1 text-xs font-semibold text-ink hover:border-fb/40">
                       + {a}
                     </button>

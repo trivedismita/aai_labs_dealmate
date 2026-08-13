@@ -12,6 +12,12 @@ interface AuthApiResponse {
   };
 }
 
+function getCsrfToken(): string | null {
+  if (typeof document === 'undefined') return null;
+  const match = document.cookie.match(/(?:^|;\s*)dealmate_csrf=([^;]+)/);
+  return match ? decodeURIComponent(match[1]) : null;
+}
+
 export default function SignupPage() {
   const router = useRouter();
   const [email, setEmail] = useState('');
@@ -34,9 +40,13 @@ export default function SignupPage() {
     setError('');
     setIsSubmitting(true);
     try {
+      const csrf = getCsrfToken();
       const response = await fetch(buildApiUrl('/v1/users'), {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(csrf ? { 'x-csrf-token': csrf } : {}),
+        },
         credentials: 'include',
         body: JSON.stringify({ email, display_name: displayName || null, password }),
       });

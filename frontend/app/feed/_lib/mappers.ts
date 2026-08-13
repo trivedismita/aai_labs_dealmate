@@ -7,17 +7,32 @@ export function mapCanonicalToDealUI(d: CanonicalDeal): DealUI {
   // Expiry text computed once at the boundary so SSR and hydration agree.
   const expiryLabel =
     d.show_expiry && d.expires_at ? relativeExpiry(d.expires_at) : null;
+  // 1P hardening: sanitize why_for_you display to prevent XSS, strip tags, limit length
+  const rawWhy = d.why_for_you?.display ?? "";
+  const sanitizedWhy = rawWhy.replace(/<[^>]*>/g, "").slice(0, 200);
+
+  // Validate canonical_url is https and not overly broad (basic SSRF guard for feed)
+  let safeUrl = d.canonical_url;
+  try {
+    const parsed = new URL(safeUrl);
+    if (parsed.protocol !== "https:") {
+      safeUrl = "";
+    }
+  } catch {
+    safeUrl = "";
+  }
+
   return {
     id: d.deal_id,
-    url: d.canonical_url,
-    title: d.title,
+    url: safeUrl,
+    title: d.title.slice(0, 300),
     imageUrl: d.image_url,
     imageWidth: d.image_width,
     imageHeight: d.image_height,
     merchantId: d.merchant.id,
     merchantName: d.merchant.name,
     category: d.category,
-    attributes: d.attributes,
+    attributes: d.attributes.slice(0, 20),
     price: d.price.current,
     originalPrice: d.price.list,
     discountPct: d.price.discount_pct,
@@ -26,8 +41,8 @@ export function mapCanonicalToDealUI(d: CanonicalDeal): DealUI {
     expiryLabel,
     isExpired: expiryLabel === "Expired",
     savesCount: d.stats.saves,
-    // Spec §F4: why_for_you is null on the fallback path — degrade to empty.
-    whyForYou: d.why_for_you?.display ?? "",
+    // Spec §F4: why_for_you is null on the fallback path — degrade to empty. Sanitized above.
+    whyForYou: sanitizedWhy,
     isSaved: d.viewer_state.saved,
     isHidden: d.viewer_state.hidden,
     publishedAt: d.published_at,

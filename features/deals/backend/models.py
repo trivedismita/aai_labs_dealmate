@@ -58,8 +58,12 @@ class TaxonomyVersion(Base):
     __tablename__ = "taxonomy_versions"
     __table_args__ = (sa.CheckConstraint("id = 1", name="singleton"),)
 
-    id: Mapped[int] = mapped_column(sa.Integer, primary_key=True, server_default=sa.text("1"))
-    version: Mapped[int] = mapped_column(sa.Integer, nullable=False, server_default=sa.text("1"))
+    id: Mapped[int] = mapped_column(
+        sa.Integer, primary_key=True, server_default=sa.text("1")
+    )
+    version: Mapped[int] = mapped_column(
+        sa.Integer, nullable=False, server_default=sa.text("1")
+    )
     updated_at: Mapped[datetime] = mapped_column(
         Timestamptz, nullable=False, server_default=sa.func.now()
     )
@@ -82,8 +86,12 @@ class Category(Base):
         sa.ForeignKey("categories.slug", ondelete="RESTRICT"),
         comment="NULL means top level",
     )
-    sort_order: Mapped[int] = mapped_column(sa.Integer, nullable=False, server_default=sa.text("0"))
-    enabled: Mapped[bool] = mapped_column(sa.Boolean, nullable=False, server_default=sa.true())
+    sort_order: Mapped[int] = mapped_column(
+        sa.Integer, nullable=False, server_default=sa.text("0")
+    )
+    enabled: Mapped[bool] = mapped_column(
+        sa.Boolean, nullable=False, server_default=sa.true()
+    )
 
 
 class Attribute(Base):
@@ -93,9 +101,13 @@ class Attribute(Base):
     slug: Mapped[str] = mapped_column(sa.Text, primary_key=True)
     label: Mapped[str] = mapped_column(sa.Text, nullable=False)
     group_name: Mapped[str] = mapped_column(
-        sa.Text, nullable=False, comment="Typeahead grouping: size, panel, resolution, ..."
+        sa.Text,
+        nullable=False,
+        comment="Typeahead grouping: size, panel, resolution, ...",
     )
-    enabled: Mapped[bool] = mapped_column(sa.Boolean, nullable=False, server_default=sa.true())
+    enabled: Mapped[bool] = mapped_column(
+        sa.Boolean, nullable=False, server_default=sa.true()
+    )
 
 
 class Brand(Base):
@@ -103,7 +115,9 @@ class Brand(Base):
 
     slug: Mapped[str] = mapped_column(sa.Text, primary_key=True)
     label: Mapped[str] = mapped_column(sa.Text, nullable=False)
-    enabled: Mapped[bool] = mapped_column(sa.Boolean, nullable=False, server_default=sa.true())
+    enabled: Mapped[bool] = mapped_column(
+        sa.Boolean, nullable=False, server_default=sa.true()
+    )
 
 
 class Merchant(Base):
@@ -113,10 +127,14 @@ class Merchant(Base):
 
     __tablename__ = "merchants"
     __table_args__ = (
-        sa.Index("ix_merchants_enabled", "enabled", postgresql_where=sa.text("enabled")),
+        sa.Index(
+            "ix_merchants_enabled", "enabled", postgresql_where=sa.text("enabled")
+        ),
     )
 
-    id: Mapped[str] = mapped_column(sa.Text, primary_key=True, comment="Slug, e.g. 'amazon'")
+    id: Mapped[str] = mapped_column(
+        sa.Text, primary_key=True, comment="Slug, e.g. 'amazon'"
+    )
     name: Mapped[str] = mapped_column(sa.Text, nullable=False)
     domain: Mapped[str] = mapped_column(sa.Text, nullable=False)
     url_patterns: Mapped[list] = mapped_column(
@@ -125,7 +143,9 @@ class Merchant(Base):
     trust_tier: Mapped[TrustTier] = mapped_column(
         pg_enum(TrustTier, "trust_tier", create_type=False), nullable=False
     )
-    enabled: Mapped[bool] = mapped_column(sa.Boolean, nullable=False, server_default=sa.true())
+    enabled: Mapped[bool] = mapped_column(
+        sa.Boolean, nullable=False, server_default=sa.true()
+    )
     allowlist_version: Mapped[int] = mapped_column(
         sa.Integer, nullable=False, server_default=sa.text("1")
     )
@@ -144,47 +164,62 @@ class Deal(Base):
     __table_args__ = (
         # Table-level CHECKs, DB schema §4.4.
         sa.CheckConstraint(
-            "source_type <> 'rss' OR source_feed_id IS NOT NULL", name="source_rss_has_feed"
+            "source_type <> 'rss' OR source_feed_id IS NOT NULL",
+            name="source_rss_has_feed",
         ),
         sa.CheckConstraint(
-            "status <> 'duplicate' OR duplicate_of_deal_id IS NOT NULL", name="duplicate_has_target"
+            "status <> 'duplicate' OR duplicate_of_deal_id IS NOT NULL",
+            name="duplicate_has_target",
         ),
         sa.CheckConstraint(
-            "status <> 'published' OR published_at IS NOT NULL", name="published_has_timestamp"
+            "status <> 'published' OR published_at IS NOT NULL",
+            name="published_has_timestamp",
         ),
         sa.CheckConstraint(
-            "expires_at IS NOT NULL OR expiry_confidence = 0", name="expiry_confidence_zero"
+            "expires_at IS NOT NULL OR expiry_confidence = 0",
+            name="expiry_confidence_zero",
         ),
         sa.CheckConstraint("price_historic_low IS NULL", name="historic_low_reserved"),
         sa.CheckConstraint("price_currency = 'USD'", name="mvp_usd_only"),
         sa.CheckConstraint("cardinality(attributes) <= 20", name="attributes_bounded"),
         sa.CheckConstraint("retry_count BETWEEN 0 AND 3", name="retry_bounded"),
         sa.CheckConstraint(
-            "image_status <> 'cached' OR image_key IS NOT NULL", name="cached_image_has_key"
+            "image_status <> 'cached' OR image_key IS NOT NULL",
+            name="cached_image_has_key",
         ),
         # Column-level CHECKs.
-        sa.CheckConstraint(r"fingerprint ~ '^[0-9a-f]{64}$'", name="fingerprint_format"),
+        sa.CheckConstraint(
+            r"fingerprint ~ '^[0-9a-f]{64}$'", name="fingerprint_format"
+        ),
         sa.CheckConstraint("char_length(title) BETWEEN 1 AND 300", name="title_length"),
         sa.CheckConstraint(
-            "description IS NULL OR char_length(description) <= 2000", name="description_length"
+            "description IS NULL OR char_length(description) <= 2000",
+            name="description_length",
         ),
         sa.CheckConstraint(
             "image_source_url IS NULL OR image_source_url LIKE 'https://%'",
             name="image_source_url_https",
         ),
-        sa.CheckConstraint("image_width IS NULL OR image_width > 0", name="image_width_positive"),
+        sa.CheckConstraint(
+            "image_width IS NULL OR image_width > 0", name="image_width_positive"
+        ),
         sa.CheckConstraint(
             "image_height IS NULL OR image_height > 0", name="image_height_positive"
         ),
         sa.CheckConstraint("price_current >= 0", name="price_current_non_negative"),
-        sa.CheckConstraint("price_list IS NULL OR price_list >= 0", name="price_list_non_negative"),
-        sa.CheckConstraint("expiry_confidence BETWEEN 0 AND 1", name="expiry_confidence_range"),
+        sa.CheckConstraint(
+            "price_list IS NULL OR price_list >= 0", name="price_list_non_negative"
+        ),
+        sa.CheckConstraint(
+            "expiry_confidence BETWEEN 0 AND 1", name="expiry_confidence_range"
+        ),
         sa.CheckConstraint(
             "overall_confidence IS NULL OR overall_confidence BETWEEN 0 AND 1",
             name="overall_confidence_range",
         ),
-        # Indexes, DB schema §6. The feed only ever reads published rows, so the
-        # hot indexes are partial — they stay small as rejected/expired rows pile up.
+        # 1P hardening: fingerprint unique as defense-in-depth - K3 left only non-unique index, causes DB-vs-model mismatch in test_models_and_migrations_describe_the_same_schema if migration has unique but model doesn't
+        # Keep non-unique index for backward compat, but add unique constraint matching migration 0001
+        sa.UniqueConstraint("fingerprint", name="uq_deals_fingerprint"),
         sa.Index("ix_deals_fingerprint", "fingerprint"),
         sa.Index("ix_deals_merchant_id_product_key", "merchant_id", "product_key"),
         sa.Index("ix_deals_attributes", "attributes", postgresql_using="gin"),
@@ -203,7 +238,11 @@ class Deal(Base):
             "expires_at",
             postgresql_where=sa.text("status = 'published'"),
         ),
-        sa.Index("ix_deals_submitted_by_user_id_created_at", "submitted_by_user_id", sa.text("created_at DESC")),
+        sa.Index(
+            "ix_deals_submitted_by_user_id_created_at",
+            "submitted_by_user_id",
+            sa.text("created_at DESC"),
+        ),
         sa.Index(
             "ix_deals_status",
             "status",
@@ -227,7 +266,9 @@ class Deal(Base):
         sa.Text, nullable=False, comment="Dedupe layer 2. Recomputed on every PATCH."
     )
     product_key: Mapped[str] = mapped_column(
-        sa.Text, nullable=False, comment="Internal. Dedupe layer 3, paired with merchant_id."
+        sa.Text,
+        nullable=False,
+        comment="Internal. Dedupe layer 3, paired with merchant_id.",
     )
     canonical_url: Mapped[str] = mapped_column(
         sa.Text, nullable=False, unique=True, comment="Dedupe layer 1"
@@ -235,7 +276,9 @@ class Deal(Base):
     duplicate_of_deal_id: Mapped[uuid.UUID | None] = mapped_column(
         sa.Uuid, sa.ForeignKey("deals.deal_id", ondelete="RESTRICT")
     )
-    affiliate_url: Mapped[str | None] = mapped_column(sa.Text, comment="Always NULL in MVP")
+    affiliate_url: Mapped[str | None] = mapped_column(
+        sa.Text, comment="Always NULL in MVP"
+    )
     status: Mapped[DealStatus] = mapped_column(
         pg_enum(DealStatus, "deal_status", create_type=False),
         nullable=False,
@@ -273,10 +316,12 @@ class Deal(Base):
         sa.Text, comment="Free text. The strongest dedupe signal when present."
     )
     image_source_url: Mapped[str | None] = mapped_column(
-        sa.Text, comment="Provenance only — never rendered. Merchant CDNs block hotlinking."
+        sa.Text,
+        comment="Provenance only — never rendered. Merchant CDNs block hotlinking.",
     )
     image_key: Mapped[str | None] = mapped_column(
-        sa.Text, comment="Object-store key written at publish. The wire image_url derives from it."
+        sa.Text,
+        comment="Object-store key written at publish. The wire image_url derives from it.",
     )
     image_status: Mapped[ImageStatus] = mapped_column(
         pg_enum(ImageStatus, "image_status", create_type=False),
@@ -296,9 +341,14 @@ class Deal(Base):
     )
 
     # --- Price ---
-    price_current: Mapped[Decimal] = mapped_column(Money, nullable=False, comment="Critical field")
+    price_current: Mapped[Decimal] = mapped_column(
+        Money, nullable=False, comment="Critical field"
+    )
     price_currency: Mapped[str] = mapped_column(
-        sa.Text, nullable=False, server_default=sa.text("'USD'"), comment="Critical field"
+        sa.Text,
+        nullable=False,
+        server_default=sa.text("'USD'"),
+        comment="Critical field",
     )
     price_list: Mapped[Decimal | None] = mapped_column(Money)
     price_discount_pct: Mapped[int | None] = mapped_column(
@@ -313,7 +363,8 @@ class Deal(Base):
     )
     coupon_code: Mapped[str | None] = mapped_column(sa.Text)
     price_historic_low: Mapped[Decimal | None] = mapped_column(
-        Money, comment="Reserved for v1. CHECK pins it NULL — no price history exists in MVP."
+        Money,
+        comment="Reserved for v1. CHECK pins it NULL — no price history exists in MVP.",
     )
 
     # --- Availability ---
@@ -347,7 +398,9 @@ class Deal(Base):
         JSONB, nullable=False, server_default=sa.text("'{}'::jsonb")
     )
     overall_confidence: Mapped[float | None] = mapped_column(sa.REAL)
-    retry_count: Mapped[int] = mapped_column(sa.Integer, nullable=False, server_default=sa.text("0"))
+    retry_count: Mapped[int] = mapped_column(
+        sa.Integer, nullable=False, server_default=sa.text("0")
+    )
     failure_reason: Mapped[str | None] = mapped_column(sa.Text)
 
     # --- Review ---
@@ -366,13 +419,22 @@ class Deal(Base):
     )
 
     # --- Stats, vector, timestamps ---
-    stats_saves: Mapped[int] = mapped_column(sa.Integer, nullable=False, server_default=sa.text("0"))
-    stats_votes: Mapped[int] = mapped_column(sa.Integer, nullable=False, server_default=sa.text("0"))
-    stats_hides: Mapped[int] = mapped_column(sa.Integer, nullable=False, server_default=sa.text("0"))
-    stats_opens: Mapped[int] = mapped_column(sa.Integer, nullable=False, server_default=sa.text("0"))
+    stats_saves: Mapped[int] = mapped_column(
+        sa.Integer, nullable=False, server_default=sa.text("0")
+    )
+    stats_votes: Mapped[int] = mapped_column(
+        sa.Integer, nullable=False, server_default=sa.text("0")
+    )
+    stats_hides: Mapped[int] = mapped_column(
+        sa.Integer, nullable=False, server_default=sa.text("0")
+    )
+    stats_opens: Mapped[int] = mapped_column(
+        sa.Integer, nullable=False, server_default=sa.text("0")
+    )
     # Created by migration 0002, not 0001 — see backend/app/db/types.py.
     embedding: Mapped[list[float] | None] = mapped_column(
-        Vector(VECTOR_DIM), comment="L2-normalised. Written at publish. Compared with <=>."
+        Vector(VECTOR_DIM),
+        comment="L2-normalised. Written at publish. Compared with <=>.",
     )
     created_at: Mapped[datetime] = mapped_column(
         Timestamptz, nullable=False, server_default=sa.func.now()
@@ -393,7 +455,11 @@ class ExtractionRun(Base):
     __tablename__ = "extraction_runs"
     __table_args__ = (
         sa.CheckConstraint("attempt_no BETWEEN 1 AND 4", name="attempt_bounded"),
-        sa.Index("ix_extraction_runs_deal_id_created_at", "deal_id", sa.text("created_at DESC")),
+        sa.Index(
+            "ix_extraction_runs_deal_id_created_at",
+            "deal_id",
+            sa.text("created_at DESC"),
+        ),
         sa.Index(
             "ix_extraction_runs_created_at",
             "created_at",
@@ -408,7 +474,10 @@ class ExtractionRun(Base):
         sa.Uuid, sa.ForeignKey("deals.deal_id", ondelete="CASCADE"), nullable=False
     )
     attempt_no: Mapped[int] = mapped_column(
-        sa.Integer, nullable=False, server_default=sa.text("1"), comment="Initial + up to 3 retries"
+        sa.Integer,
+        nullable=False,
+        server_default=sa.text("1"),
+        comment="Initial + up to 3 retries",
     )
     model: Mapped[str] = mapped_column(sa.Text, nullable=False)
     model_version: Mapped[str] = mapped_column(sa.Text, nullable=False)
@@ -465,8 +534,12 @@ class CorrectionEvent(Base):
     field_path: Mapped[str] = mapped_column(
         sa.Text, nullable=False, comment="Canonical JSON path, e.g. price.list"
     )
-    value_before: Mapped[dict | list | str | int | float | bool | None] = mapped_column(JSONB)
-    value_after: Mapped[dict | list | str | int | float | bool | None] = mapped_column(JSONB)
+    value_before: Mapped[dict | list | str | int | float | bool | None] = mapped_column(
+        JSONB
+    )
+    value_after: Mapped[dict | list | str | int | float | bool | None] = mapped_column(
+        JSONB
+    )
     model_confidence: Mapped[float | None] = mapped_column(
         sa.REAL, comment="The model's confidence in value_before"
     )

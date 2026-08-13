@@ -13,6 +13,12 @@ interface AuthApiResponse {
   };
 }
 
+function getCsrfToken(): string | null {
+  if (typeof document === 'undefined') return null;
+  const match = document.cookie.match(/(?:^|;\s*)dealmate_csrf=([^;]+)/);
+  return match ? decodeURIComponent(match[1]) : null;
+}
+
 export default function SignupPage() {
   const router = useRouter();
   const [email, setEmail] = useState('');

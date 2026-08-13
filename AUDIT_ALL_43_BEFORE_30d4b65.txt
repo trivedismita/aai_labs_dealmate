@@ -1,0 +1,43 @@
+af49d84 2026-08-04 MadhuriAbnave Initial commit
+3b0f157 2026-08-05 MadhuriAbnave Add README.md — initial project scaffolding
+e74a1db 2026-08-05 MadhuriAbnave Add ingestion/fetch_feed.py
+4ace080 2026-08-05 MadhuriAbnave Add ingestion/sources/slickdeals_frontpage.yaml
+97a5c35 2026-08-05 MadhuriAbnave Add ingestion/sources/techbargains.yaml
+f094441 2026-08-05 MadhuriAbnave Add ingestion/sources/hip2save.yaml
+0cc08ac 2026-08-05 MadhuriAbnave Add ingestion/sources/isthereanydeal.yaml
+af524bf 2026-08-05 MadhuriAbnave Add ingestion/sources/buildapcsales.yaml
+55d36d1 2026-08-05 MadhuriAbnave Add .devcontainer/devcontainer.json — one-command dev env + repo hygiene
+0465597 2026-08-05 MadhuriAbnave Add setup.sh — one-command dev env + repo hygiene
+27d3bb9 2026-08-05 MadhuriAbnave Add requirements.txt — one-command dev env + repo hygiene
+1cbf827 2026-08-05 MadhuriAbnave Add .gitignore — one-command dev env + repo hygiene
+5fbb201 2026-08-05 MadhuriAbnave Add .github/CODEOWNERS — one-command dev env + repo hygiene
+2f6ee1a 2026-08-05 Smita Trivedi Scaffold Profile section — taste profile + onboarding (T283451400, API Spec §6.1/F5, cookie+CSRF CONFIRMED 08/05)
+a1e4445 2026-08-05 Smita Trivedi Scaffold onboarding wizard (T283471441, 3-step, Option C fallback)
+a4406ed 2026-08-05 Smita Trivedi Scaffold taste CRUD API stub (T283471456, PUT /taste, 384-dim hash)
+e1a5936 2026-08-05 Katherine Lui Initial commit from Create Next App
+0215acf 2026-08-05 Katherine Lui Add Dealmate feed UI v1: glass deal cards, time-aware hero, filter tabs
+7b3e53d 2026-08-06 katherinelui Restructure into frontend/ monorepo layout, feed under app/feed/
+be306c4 2026-08-06 Smita Trivedi Scaffold: add PLAN.md to PR #1 (overall project structure)
+2ec6d06 2026-08-06 Smita Trivedi Scaffold: add docker-compose.yml to PR #1 (overall project structure)
+eac5aad 2026-08-06 Smita Trivedi Scaffold: add .env.example to PR #1 (overall project structure)
+9412b5b 2026-08-06 Smita Trivedi Scaffold: update README to PR #1 (overall project structure)
+13559fb 2026-08-06 Smita Trivedi Scaffold: add frontend/package.json to PR #1 (overall project structure)
+d49f5b4 2026-08-06 Smita Trivedi Scaffold: add backend/requirements.txt to PR #1
+a50f675 2026-08-06 Smita Trivedi Scaffold: add openapi placeholder to PR #1
+69e2914 2026-08-06 Smita Trivedi chore: align frontend/package.json to feed UI latest (Next 16.3.0, React 19) — matches Katherine PR #2
+53c1f7f 2026-08-06 Smita Trivedi Scaffold: add frontend/app/auth/login/page.tsx (MVP surfaces — no code, per MVP Plan)
+0e1362e 2026-08-06 Smita Trivedi Scaffold: add frontend/app/auth/signup/page.tsx (MVP surfaces — no code, per MVP Plan)
+76b5d5a 2026-08-06 Smita Trivedi Scaffold: add frontend/app/submit/page.tsx (MVP surfaces — no code, per MVP Plan)
+17f8208 2026-08-06 Smita Trivedi Scaffold: add frontend/app/alerts/page.tsx (MVP surfaces — no code, per MVP Plan)
+12f236d 2026-08-06 Smita Trivedi Restructure scaffold by feature ownership
+bae966f 2026-08-06 Smita Trivedi Avoid frontend shell conflict with feed UI PR
+3d1fcfc 2026-08-06 katherinelui Merge pull request #2 from metainternal-aai/feature/feed-ui-v1
+6ad0bc8 2026-08-06 Smita Trivedi Clarify OpenAPI contract ownership
+bbaae58 2026-08-06 Smita Trivedi Add profile signup and onboarding UI
+3a1905c 2026-08-06 Smita Trivedi Merge pull request #4 from metainternal-aai/feature/profile-scaffold
+7600c0b 2026-08-06 Smita Trivedi Suppress root html hydration noise from injected attributes
+ba0907d 2026-08-06 Smita Trivedi Add profile flow screenshots
+5757ccd 2026-08-06 Sainath Aittla Add Postgres schema, models, and migrations
+0d54b42 2026-08-06 Sainath Aittla Implement the v1 API contract
+1f8877b 2026-08-06 Sainath Aittla backend: Add CI pipeline with Postgres pgvector and align feature contracts with implementation
+30d4b65 2026-08-07 Smita Trivedi Merge pull request #5 from metainternal-aai/feature/profile-signup-ui

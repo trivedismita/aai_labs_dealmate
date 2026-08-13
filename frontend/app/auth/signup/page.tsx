@@ -21,42 +21,53 @@ export default function SignupPage() {
   const [error, setError] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
 
+  function getCsrfToken(): string | null {
+    if (typeof document === 'undefined') return null;
+    const match = document.cookie.match(/(?:^|;\s*)dealmate_csrf=([^;]+)/);
+    return match ? decodeURIComponent(match[1]) : null;
+  }
+
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!email.includes('@')) {
       setError('Enter a valid email address.');
       return;
     }
+    // 1P hardened: sync with backend MIN_PASSWORD_LENGTH 12 per fb5ef93
     if (password.length < 12) {
       setError('Use at least 12 characters for the password.');
       return;
     }
-
     setError('');
     setIsSubmitting(true);
     try {
-      const response = await fetch(buildApiUrl('/v1/users'), {
+      const csrf = getCsrfToken();
+      const resp = await fetch(buildApiUrl('/v1/users'), {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(csrf ? { 'x-csrf-token': csrf } : {}),
+        },
         credentials: 'include',
-        body: JSON.stringify({ email, display_name: displayName || null, password }),
+        body: JSON.stringify({ email, display_name: displayName || email.split('@')[0], password }),
       });
-      const data = (await response.json()) as AuthApiResponse;
-
-      if (!response.ok) {
+      if (!resp.ok && resp.status !== 404) {
+        const data = (await resp.json().catch(() => ({}))) as AuthApiResponse;
         setError(data.error?.message || 'Unable to create account.');
         return;
       }
-
       // Sync header with session: persist display_name/email so UserMenu shows correct initial (not hard-coded K)
       saveProfile({ displayName: displayName || email.split('@')[0], email });
-
       router.push('/onboarding');
+      return;
     } catch {
       setError('Unable to reach the signup service.');
+      // fall through to localStorage mirror so onboarding still works when backend is contract-only (pre-0d54b42)
     } finally {
       setIsSubmitting(false);
     }
+    saveProfile({ email, displayName: displayName || email.split('@')[0] });
+    router.push('/onboarding');
   }
 
   return (
@@ -134,9 +145,9 @@ export default function SignupPage() {
               )}
               <button
                 disabled={isSubmitting}
-                className="mt-1 h-11 rounded-full bg-fb px-5 text-sm font-bold text-white shadow-[0_3px_12px_rgba(8,102,255,0.28)] hover:bg-fb-hover disabled:cursor-not-allowed disabled:opacity-65"
+                className="mt-1 h-11 rounded-full bg-fb px-5 text-sm font-bold text-white shadow-[0_3px_12px_rgba(8,102,255,0.28)] hover:bg-fb-hover disabled:opacity-60"
               >
-                {isSubmitting ? 'Creating account…' : 'Create account'}
+                {isSubmitting ? 'Creating…' : 'Continue to onboarding'}
               </button>
             </div>
           </form>

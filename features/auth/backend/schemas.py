@@ -11,6 +11,7 @@ from backend.app.core.wire import Timestamp
 #: §F8 / §9. The cookie is httpOnly + Secure + SameSite=Lax with a 7-day expiry,
 #: and every mutating request additionally carries a CSRF token.
 SESSION_COOKIE_NAME = "dealmate_session"
+CSRF_COOKIE_NAME = "dealmate_csrf"
 CSRF_HEADER_NAME = "X-CSRF-Token"
 SESSION_TTL_DAYS = 7
 
@@ -67,4 +68,6 @@ class MeResponse(BaseModel):
 
 
 class CsrfTokenResponse(BaseModel):
-    csrf_token: str = Field(description="Send as X-CSRF-Token on every mutating request")
+    csrf_token: str = Field(
+        description="Send as X-CSRF-Token on every mutating request"
+    )

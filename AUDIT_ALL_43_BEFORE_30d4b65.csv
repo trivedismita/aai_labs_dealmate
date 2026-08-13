@@ -1,0 +1,44 @@
+sha,short,date,author,email,message,files,insertions,deletions,risk
+"af49d84b1c4a0f6a6fc519a4ac91193709b16d89","af49d84","2026-08-04","MadhuriAbnave","abnavemadhuri@gmail.com","Initial commit",1,2,0,LOW
+"3b0f157128ecf2750453b7e94b2e09bb2e89b9bd","3b0f157","2026-08-05","MadhuriAbnave","abnavemadhuri@gmail.com","Add README.md — initial project scaffolding",1,53,2,LOW
+"e74a1db7148ba6789a5a396bc7495de426df4654","e74a1db","2026-08-05","MadhuriAbnave","abnavemadhuri@gmail.com","Add ingestion/fetch_feed.py",1,162,0,MEDIUM
+"4ace0801f95d8547ca1f23a1bee4efa08689af0b","4ace080","2026-08-05","MadhuriAbnave","abnavemadhuri@gmail.com","Add ingestion/sources/slickdeals_frontpage.yaml",1,9,0,LOW
+"97a5c35ac05d495e37bd740b7525300d7b174b3c","97a5c35","2026-08-05","MadhuriAbnave","abnavemadhuri@gmail.com","Add ingestion/sources/techbargains.yaml",1,8,0,LOW
+"f094441582cfe680cedc71db190606e85937aac9","f094441","2026-08-05","MadhuriAbnave","abnavemadhuri@gmail.com","Add ingestion/sources/hip2save.yaml",1,8,0,LOW
+"0cc08acfca5f2ecdebba31945e3925874df27653","0cc08ac","2026-08-05","MadhuriAbnave","abnavemadhuri@gmail.com","Add ingestion/sources/isthereanydeal.yaml",1,9,0,LOW
+"af524bf3ec0087ab92c52550f053a6afc0c1bb9c","af524bf","2026-08-05","MadhuriAbnave","abnavemadhuri@gmail.com","Add ingestion/sources/buildapcsales.yaml",1,9,0,LOW
+"55d36d1fede95728b57d36fd592f1543d0613998","55d36d1","2026-08-05","MadhuriAbnave","abnavemadhuri@gmail.com","Add .devcontainer/devcontainer.json — one-command dev env + repo hygiene",1,10,0,LOW
+"046559789edbab0141aa9c11c44ba4015e30cd03","0465597","2026-08-05","MadhuriAbnave","abnavemadhuri@gmail.com","Add setup.sh — one-command dev env + repo hygiene",1,13,0,MEDIUM
+"27d3bb9acf7832019f9495dfa283f8b06131d4d9","27d3bb9","2026-08-05","MadhuriAbnave","abnavemadhuri@gmail.com","Add requirements.txt — one-command dev env + repo hygiene",1,3,0,LOW
+"1cbf827b10bfaa6f69c61672d31b28bccf1835a8","1cbf827","2026-08-05","MadhuriAbnave","abnavemadhuri@gmail.com","Add .gitignore — one-command dev env + repo hygiene",1,6,0,LOW
+"5fbb201a9e8f553b93868d47e7711d463386042a","5fbb201","2026-08-05","MadhuriAbnave","abnavemadhuri@gmail.com","Add .github/CODEOWNERS — one-command dev env + repo hygiene",1,8,0,LOW
+"2f6ee1ad6a70d357c169912708de18ad3f389f06","2f6ee1a","2026-08-05","Smita Trivedi","trivedismita@yahoo.com","Scaffold Profile section — taste profile + onboarding (T283451400, API Spec §6.1/F5, cookie+CSRF CONFIRMED 08/05)",1,11,0,LOW
+"a1e4445fd7eb6a9c320a825f9dee38c374d9ebed","a1e4445","2026-08-05","Smita Trivedi","trivedismita@yahoo.com","Scaffold onboarding wizard (T283471441, 3-step, Option C fallback)",1,9,0,LOW
+"a4406ed3021c746d993f1a5652334148e52e2d36","a4406ed","2026-08-05","Smita Trivedi","trivedismita@yahoo.com","Scaffold taste CRUD API stub (T283471456, PUT /taste, 384-dim hash)",1,18,0,LOW
+"e1a59369903b628ec2bed23507ddbac2c97fb5b5","e1a5936","2026-08-05","Katherine Lui","katheirnelui@meta.com","Initial commit from Create Next App",18,7165,1,LOW
+"0215acf50949cd38f733050a6670d37eb5ea8ae7","0215acf","2026-08-05","Katherine Lui","katheirnelui@meta.com","Add Dealmate feed UI v1: glass deal cards, time-aware hero, filter tabs",18,1138,88,MEDIUM
+"7b3e53de91e56d8c50dff1689cc50b0520490061","7b3e53d","2026-08-06","katherinelui","89865590+katherinelui@users.noreply.github.com","Restructure into frontend/ monorepo layout, feed under app/feed/",30,64,56,LOW
+"be306c40647580a1b7b5f9fd5164d04626b6089f","be306c4","2026-08-06","Smita Trivedi","trivedismita@yahoo.com","Scaffold: add PLAN.md to PR #1 (overall project structure)",1,64,0,LOW
+"2ec6d06c4881b265013b220154674c331441376d","2ec6d06","2026-08-06","Smita Trivedi","trivedismita@yahoo.com","Scaffold: add docker-compose.yml to PR #1 (overall project structure)",1,15,0,MEDIUM
+"eac5aad3bcd4a96d385d014ee94c05c5e6917016","eac5aad","2026-08-06","Smita Trivedi","trivedismita@yahoo.com","Scaffold: add .env.example to PR #1 (overall project structure)",1,8,0,LOW
+"9412b5b155aa63877c23bcc81f25a3202203de56","9412b5b","2026-08-06","Smita Trivedi","trivedismita@yahoo.com","Scaffold: update README to PR #1 (overall project structure)",1,59,37,LOW
+"13559fb61c14d25a5c9a22b96750f1779d198db3","13559fb","2026-08-06","Smita Trivedi","trivedismita@yahoo.com","Scaffold: add frontend/package.json to PR #1 (overall project structure)",1,22,0,LOW
+"d49f5b41b8c8c839fada66e2874502b991eafbe0","d49f5b4","2026-08-06","Smita Trivedi","trivedismita@yahoo.com","Scaffold: add backend/requirements.txt to PR #1",1,9,0,LOW
+"a50f675f5e89563a87c262a9279b5eedf487d16f","a50f675","2026-08-06","Smita Trivedi","trivedismita@yahoo.com","Scaffold: add openapi placeholder to PR #1",1,6,0,LOW
+"69e2914456a4c4bd631210b9bcce5eaa9ec494e1","69e2914","2026-08-06","Smita Trivedi","trivedismita@yahoo.com","chore: align frontend/package.json to feed UI latest (Next 16.3.0, React 19) — matches Katherine PR #2",1,19,12,LOW
+"53c1f7f9180a10f7dce6c5a7826c306770e78dc1","53c1f7f","2026-08-06","Smita Trivedi","trivedismita@yahoo.com","Scaffold: add frontend/app/auth/login/page.tsx (MVP surfaces — no code, per MVP Plan)",1,3,0,LOW
+"0e1362ebb76430d1ed44eb4b4e6ad511a897bb7a","0e1362e","2026-08-06","Smita Trivedi","trivedismita@yahoo.com","Scaffold: add frontend/app/auth/signup/page.tsx (MVP surfaces — no code, per MVP Plan)",1,3,0,LOW
+"76b5d5a40ce7ce3f168e88cf19eab868e8ae6a95","76b5d5a","2026-08-06","Smita Trivedi","trivedismita@yahoo.com","Scaffold: add frontend/app/submit/page.tsx (MVP surfaces — no code, per MVP Plan)",1,4,0,LOW
+"17f820886f5b9f6496f765ea9a4ca28a92dcdc99","17f8208","2026-08-06","Smita Trivedi","trivedismita@yahoo.com","Scaffold: add frontend/app/alerts/page.tsx (MVP surfaces — no code, per MVP Plan)",1,4,0,LOW
+"12f236d382459bc4aa29df9198cd696f4e59b129","12f236d","2026-08-06","Smita Trivedi","trivedismita@yahoo.com","Restructure scaffold by feature ownership",67,664,342,MEDIUM
+"bae966f63e5765404f4ebfb83ba74f0b4c7d0153","bae966f","2026-08-06","Smita Trivedi","trivedismita@yahoo.com","Avoid frontend shell conflict with feed UI PR",31,50,267,LOW
+"3d1fcfc6ae7f897bb55f87d1b6bd48f92629d965","3d1fcfc","2026-08-06","katherinelui","89865590+katherinelui@users.noreply.github.com","Merge pull request #2 from metainternal-aai/feature/feed-ui-v1",32,8222,0,HIGH
+"6ad0bc827adaaf9bd152646ae8eaebbb49047685","6ad0bc8","2026-08-06","Smita Trivedi","trivedismita@yahoo.com","Clarify OpenAPI contract ownership",3,9,3,LOW
+"bbaae584cc4582b207fdb4be11e26425f1736e1a","bbaae58","2026-08-06","Smita Trivedi","trivedismita@yahoo.com","Add profile signup and onboarding UI",8,527,6,HIGH
+"3a1905c04d8053d88667d064457b86637cd81ea9","3a1905c","2026-08-06","Smita Trivedi","trivedismita@meta.com","Merge pull request #4 from metainternal-aai/feature/profile-scaffold",50,525,209,MEDIUM
+"7600c0bd94e94a0ac8000e30a8ae0232fe1e2e75","7600c0b","2026-08-06","Smita Trivedi","trivedismita@yahoo.com","Suppress root html hydration noise from injected attributes",1,1,0,LOW
+"ba0907dfa929faa953f95d582d234427108f34bb","ba0907d","2026-08-06","Smita Trivedi","trivedismita@yahoo.com","Add profile flow screenshots",3,0,0,LOW
+"5757ccd1a4e7c2f9a44134f1bf980401bdbccee9","5757ccd","2026-08-06","Sainath Aittla","aittlasainath@meta.com","Add Postgres schema, models, and migrations",26,3484,9,HIGH
+"0d54b42fd9ea05c49ced208d3810ce3ab49b113d","0d54b42","2026-08-06","Sainath Aittla","aittlasainath@meta.com","Implement the v1 API contract",29,6418,75,HIGH
+"1f8877b32224aa1b614162de16028b55e721c5e9","1f8877b","2026-08-06","Sainath Aittla","aittlasainath@fb.com","backend: Add CI pipeline with Postgres pgvector and align feature contracts with implementation",10,279,28,MEDIUM
+"30d4b6503aee0309e5469250ccd646245b90cfa9","30d4b65","2026-08-07","Smita Trivedi","trivedismita@meta.com","Merge pull request #5 from metainternal-aai/feature/profile-signup-ui",12,528,6,MEDIUM

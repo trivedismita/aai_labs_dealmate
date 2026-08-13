@@ -4,7 +4,20 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { FormEvent, useState } from 'react';
 import { DealmateWordmark } from '../../../components/DealmateWordmark';
+import { buildApiUrl } from '../../../lib/api';
 import { saveProfile } from '../../../lib/profile';
+
+interface AuthApiResponse {
+  error?: {
+    message?: string;
+  };
+}
+
+function getCsrfToken(): string | null {
+  if (typeof document === 'undefined') return null;
+  const match = document.cookie.match(/(?:^|;\s*)dealmate_csrf=([^;]+)/);
+  return match ? decodeURIComponent(match[1]) : null;
+}
 
 export default function SignupPage() {
   const router = useRouter();
@@ -12,16 +25,54 @@ export default function SignupPage() {
   const [displayName, setDisplayName] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
+  const [isSubmitting, setIsSubmitting] = useState(false);
 
-  function handleSubmit(event: FormEvent<HTMLFormElement>) {
+  function getCsrfToken(): string | null {
+    if (typeof document === 'undefined') return null;
+    const match = document.cookie.match(/(?:^|;\s*)dealmate_csrf=([^;]+)/);
+    return match ? decodeURIComponent(match[1]) : null;
+  }
+
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!email.includes('@')) {
       setError('Enter a valid email address.');
       return;
     }
-    if (password.length < 8) {
-      setError('Use at least 8 characters for the password.');
+    // 1P hardened: sync with backend MIN_PASSWORD_LENGTH 12 per fb5ef93
+    if (password.length < 12) {
+      setError('Use at least 12 characters for the password.');
       return;
+    }
+    setError('');
+    setIsSubmitting(true);
+    try {
+      const csrf = getCsrfToken();
+      const resp = await fetch(buildApiUrl('/v1/users'), {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(csrf ? { 'x-csrf-token': csrf } : {}),
+        },
+        credentials: 'include',
+        body: JSON.stringify({ email, display_name: displayName || email.split('@')[0], password }),
+      });
+      if (!resp.ok && resp.status !== 404) {
+        const data = (await resp.json().catch(() => ({}))) as AuthApiResponse;
+        setError(data.error?.message || 'Unable to create account.');
+        return;
+      }
+
+      // Sync header with session: persist display_name/email so UserMenu shows correct initial (not hard-coded K)
+      saveProfile({ displayName: displayName || email.split('@')[0], email });
+
+      router.push('/onboarding');
+      return;
+    } catch {
+      setError('Unable to reach the signup service.');
+      // fall through to localStorage mirror so onboarding still works when backend is contract-only (pre-0d54b42)
+    } finally {
+      setIsSubmitting(false);
     }
     saveProfile({ email, displayName: displayName || email.split('@')[0] });
     router.push('/onboarding');
@@ -87,11 +138,11 @@ export default function SignupPage() {
                 <input
                   type="password"
                   required
-                  minLength={8}
+                  minLength={12}
                   value={password}
                   onChange={(event) => setPassword(event.target.value)}
                   className="h-11 rounded-2xl border border-border bg-white px-3 text-sm outline-none focus:border-fb"
-                  placeholder="At least 8 characters"
+                  placeholder="At least 12 characters"
                   autoComplete="new-password"
                 />
               </label>
@@ -100,8 +151,11 @@ export default function SignupPage() {
                   {error}
                 </p>
               )}
-              <button className="mt-1 h-11 rounded-full bg-fb px-5 text-sm font-bold text-white shadow-[0_3px_12px_rgba(8,102,255,0.28)] hover:bg-fb-hover">
-                Continue to onboarding
+              <button
+                disabled={isSubmitting}
+                className="mt-1 h-11 rounded-full bg-fb px-5 text-sm font-bold text-white shadow-[0_3px_12px_rgba(8,102,255,0.28)] hover:bg-fb-hover disabled:opacity-60"
+              >
+                {isSubmitting ? 'Creating…' : 'Continue to onboarding'}
               </button>
             </div>
           </form>

@@ -11,6 +11,9 @@ interface ForYouTabsProps {
   onSortChange: (sort: SortBy) => void;
 }
 
+const ALLOWED_TABS = new Set<FeedTab>(["for_you", "following", "saved", "alerts"]);
+const ALLOWED_SORTS = new Set<SortBy>(["relevance", "discount", "priceAsc", "newest"]);
+
 const TABS: { id: FeedTab; label: string }[] = [
   { id: "for_you", label: "For you" },
   { id: "following", label: "Following" },
@@ -24,6 +27,13 @@ const SORT_OPTIONS: { value: SortBy; label: string }[] = [
   { value: "priceAsc", label: "Lowest price" },
   { value: "newest", label: "Ending soon" },
 ];
+
+function isValidTab(tab: string): tab is FeedTab {
+  return ALLOWED_TABS.has(tab as FeedTab);
+}
+function isValidSort(sort: string): sort is SortBy {
+  return ALLOWED_SORTS.has(sort as SortBy);
+}
 
 export function ForYouTabs({
   active,
@@ -45,7 +55,9 @@ export function ForYouTabs({
               key={tab.id}
               role="tab"
               aria-selected={isActive}
-              onClick={() => onTabChange(tab.id)}
+              onClick={() => {
+                if (isValidTab(tab.id)) onTabChange(tab.id);
+              }}
               className={
                 isActive
                   ? "relative flex items-center gap-1.5 whitespace-nowrap rounded-full bg-[#111322] px-4 py-[7px] text-[13px] font-semibold text-white shadow-[0_2px_10px_rgba(0,0,0,0.14)]"
@@ -74,11 +86,14 @@ export function ForYouTabs({
       </div>
 
       {active !== "alerts" && (
-        <div className="ml-auto flex items-center gap-2">
+        <div className="ml-auto">
           <select
             aria-label="Sort deals"
             value={sortBy}
-            onChange={(e) => onSortChange(e.target.value as SortBy)}
+            onChange={(e) => {
+              const val = e.target.value;
+              if (isValidSort(val)) onSortChange(val);
+            }}
             className="h-8 rounded-full border border-border bg-white px-3 text-[13px] font-medium text-ink outline-none focus:border-fb"
           >
             {SORT_OPTIONS.map((o) => (

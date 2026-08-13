@@ -4,14 +4,86 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { FormEvent, useState } from 'react';
 import { DealmateWordmark } from '../../../components/DealmateWordmark';
+import { buildApiUrl } from '../../../lib/api';
 import { getProfile, saveProfile } from '../../../lib/profile';
+
+interface AuthApiResponse {
+  error?: {
+    message?: string;
+  };
+  user?: {
+    email: string;
+    display_name: string | null;
+  };
+}
+
+function getCsrfToken(): string | null {
+  if (typeof document === 'undefined') return null;
+  const match = document.cookie.match(/(?:^|;\s*)dealmate_csrf=([^;]+)/);
+  return match ? decodeURIComponent(match[1]) : null;
+}
 
 export default function LoginPage() {
   const router = useRouter();
   const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [error, setError] = useState('');
+  const [isSubmitting, setIsSubmitting] = useState(false);
 
-  function handleSubmit(event: FormEvent<HTMLFormElement>) {
+  function getCsrfToken(): string | null {
+    if (typeof document === 'undefined') return null;
+    const match = document.cookie.match(/(?:^|;\s*)dealmate_csrf=([^;]+)/);
+    return match ? decodeURIComponent(match[1]) : null;
+  }
+
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (!email.includes('@')) {
+      setError('Enter a valid email address.');
+      return;
+    }
+    setError('');
+    setIsSubmitting(true);
+    try {
+      const csrf = getCsrfToken();
+      const resp = await fetch(buildApiUrl('/v1/auth/login'), {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(csrf ? { 'x-csrf-token': csrf } : {}),
+        },
+        credentials: 'include',
+        body: JSON.stringify({ email, password }),
+      });
+      if (!resp.ok) {
+        if (resp.status !== 404) {
+          const data = (await resp.json().catch(() => ({}))) as AuthApiResponse;
+          setError(data.error?.message || 'Unable to log in.');
+          return;
+        }
+        // 404 — contract-only, fall through to localStorage mirror
+      } else {
+        const data = (await resp.json().catch(() => ({}))) as AuthApiResponse;
+        if (data.user) {
+          const existing = getProfile();
+          saveProfile({
+            ...existing,
+            email: data.user.email,
+            displayName: data.user.display_name || data.user.email.split('@')[0],
+          });
+          router.push(existing ? '/feed' : '/onboarding');
+          return;
+        }
+        // ok but no user — fall through to error handled below
+        setError(data.error?.message || 'Unable to log in.');
+        return;
+      }
+    } catch {
+      setError('Unable to reach the login service.');
+      // fall through to localStorage mirror for dev without backend
+    } finally {
+      setIsSubmitting(false);
+    }
     const existing = getProfile();
     saveProfile({ ...existing, email, displayName: existing?.displayName || email.split('@')[0] });
     router.push(existing ? '/feed' : '/onboarding');
@@ -27,9 +99,9 @@ export default function LoginPage() {
         <div className="mt-8">
           <p className="mb-3 text-sm font-semibold uppercase tracking-[0.22em] text-fb">Welcome back</p>
           <h1 className="font-display text-[40px] font-bold tracking-tight text-ink">Log in</h1>
-          <p className="mt-2 text-sm text-ink-secondary">Local stub until the backend auth endpoint is wired.</p>
+          <p className="mt-2 text-sm text-ink-secondary">Use the email and password from your Dealmate account.</p>
         </div>
-        <form onSubmit={handleSubmit} className="mt-6 grid gap-4">
+        <form onSubmit={handleSubmit} className="mt-6 grid gap-4" aria-describedby={error ? 'login-error' : undefined}>
           <label className="grid gap-1.5 text-sm font-semibold text-ink">
             Email
             <input
@@ -41,8 +113,29 @@ export default function LoginPage() {
               autoComplete="email"
             />
           </label>
-          <button className="h-11 rounded-full bg-fb px-5 text-sm font-bold text-white shadow-[0_3px_12px_rgba(8,102,255,0.28)] hover:bg-fb-hover">
-            Continue
+          <label className="grid gap-1.5 text-sm font-semibold text-ink">
+            Password
+            <input
+              type="password"
+              required
+              minLength={12}
+              value={password}
+              onChange={(event) => setPassword(event.target.value)}
+              className="h-11 rounded-2xl border border-border bg-white px-3 text-sm outline-none focus:border-fb"
+              placeholder="At least 12 characters"
+              autoComplete="current-password"
+            />
+          </label>
+          {error && (
+            <p id="login-error" className="rounded-2xl bg-discount-bg px-3 py-2 text-sm font-medium text-discount" role="alert">
+              {error}
+            </p>
+          )}
+          <button
+            disabled={isSubmitting}
+            className="h-11 rounded-full bg-fb px-5 text-sm font-bold text-white shadow-[0_3px_12px_rgba(8,102,255,0.28)] hover:bg-fb-hover disabled:opacity-60"
+          >
+            {isSubmitting ? 'Signing in…' : 'Continue'}
           </button>
         </form>
         <p className="mt-5 text-sm text-ink-secondary">

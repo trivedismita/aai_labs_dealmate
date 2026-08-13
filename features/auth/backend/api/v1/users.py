@@ -11,16 +11,20 @@ Status: contract-complete, behaviour pending (Week 2).
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Response, status
+from typing import Annotated
 
+from fastapi import APIRouter, Depends, Response, status
+from sqlalchemy.orm import Session
+
+from backend.app.db.session import get_session
 from backend.app.core.errors import responses
 from features.auth.backend.fixtures import example_digest_pref, example_user
+from features.auth.backend.service import create_user as create_user_account
 from features.auth.backend.schemas import CreateUserRequest, MeResponse, UserResponse
 
 router = APIRouter(prefix="/v1/users", tags=["auth"])
 
 CONTRACT_ONLY = {"x-dealmate-implementation": "contract-only"}
-
 
 @router.post(
     "",
@@ -33,10 +37,13 @@ CONTRACT_ONLY = {"x-dealmate-implementation": "contract-only"}
         "Rate limit: 5 / min / IP."
     ),
     responses=responses(409, 422, 429),
-    openapi_extra=CONTRACT_ONLY,
 )
-def create_user(payload: CreateUserRequest, response: Response) -> UserResponse:
-    return UserResponse(user=example_user())
+def create_user(
+    payload: CreateUserRequest,
+    response: Response,
+    db: Annotated[Session, Depends(get_session)],
+) -> UserResponse:
+    return create_user_account(payload, response, db)
 
 
 @router.get(

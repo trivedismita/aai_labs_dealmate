@@ -510,6 +510,7 @@ def upgrade() -> None:
         ),
         sa.PrimaryKeyConstraint("deal_id", name="pk_deals"),
         sa.UniqueConstraint("canonical_url", name="uq_deals_canonical_url"),
+        sa.UniqueConstraint("fingerprint", name="uq_deals_fingerprint"),
     )
     op.create_index("ix_deals_fingerprint", "deals", ["fingerprint"])
     op.create_index("ix_deals_merchant_id_product_key", "deals", ["merchant_id", "product_key"])

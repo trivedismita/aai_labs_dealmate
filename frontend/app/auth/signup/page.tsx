@@ -62,8 +62,10 @@ export default function SignupPage() {
         setError(data.error?.message || 'Unable to create account.');
         return;
       }
+
       // Sync header with session: persist display_name/email so UserMenu shows correct initial (not hard-coded K)
       saveProfile({ displayName: displayName || email.split('@')[0], email });
+
       router.push('/onboarding');
       return;
     } catch {

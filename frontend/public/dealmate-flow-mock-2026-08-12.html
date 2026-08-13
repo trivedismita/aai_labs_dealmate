@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dealmate — Flow Mock 2026-08-12 — Signup → Onboarding → Submit → Feed</title>
+<style>
+  :root { --bg:#f0f2f8; --surface:rgba(255,255,255,.9); --border:rgba(228,230,235,.9); --ink:#050505; --ink2:#65676b; --fb:#0866ff; --fb-light:rgba(231,243,255,.85); }
+  body{margin:0; font-family:system-ui,-apple-system,Geist,sans-serif; background:var(--bg); color:var(--ink);}
+  body::before{content:""; position:fixed; inset:0; z-index:-1; background:radial-gradient(900px 600px at 12% -8%, rgba(8,102,255,.13), transparent 62%),radial-gradient(700px 500px at 88% 8%, rgba(124,92,255,.1), transparent 60%);}
+  header{position:sticky; top:0; z-index:10; background:rgba(255,255,255,.85); backdrop-filter:blur(12px); border-bottom:1px solid var(--border); padding:12px 24px; display:flex; justify-content:space-between; align-items:center;}
+  .wordmark{font-family:Georgia,serif; font-weight:800; font-size:22px; letter-spacing:-0.02em} .wordmark .a{color:var(--fb)} .wordmark .b{color:var(--ink)}
+  nav{display:flex; gap:6px} nav a{padding:6px 14px; border-radius:999px; font-size:13px; font-weight:600; text-decoration:none; color:var(--ink2);} nav a.active{background:#050505; color:white;}
+  main{max-width:1280px; margin:0 auto; padding:20px 24px 40px;}
+  h1{font-family:Georgia,serif; font-size:32px; margin:8px 0 4px; letter-spacing:-0.02em} .sub{color:var(--ink2); font-size:14px; margin-bottom:16px; line-height:1.5}
+  .flow-bar{display:flex; gap:8px; align-items:center; margin:12px 0 20px; flex-wrap:wrap}
+  .flow-step{display:flex; align-items:center; gap:8px; background:white; border:1px solid var(--border); border-radius:999px; padding:6px 12px; font-size:12px; font-weight:700}
+  .flow-step .num{width:20px; height:20px; border-radius:999px; background:var(--fb); color:white; display:flex; align-items:center; justify-content:center; font-size:11px}
+  .flow-step.done .num{background:#0a7a42} .arrow{color:var(--ink2)}
+  .tabs{display:flex; gap:8px; margin:16px 0; flex-wrap:wrap}
+  .tabs button{padding:8px 16px; border-radius:999px; border:1px solid var(--border); background:white; font-size:13px; font-weight:600; cursor:pointer}
+  .tabs button.active{background:#050505; color:white; border-color:#050505}
+  .panel{display:none; background:white; border:1px solid var(--border); border-radius:20px; overflow:hidden; box-shadow:0 1px 2px rgba(0,0,0,.06),0 4px 20px rgba(31,38,135,.06);}
+  .panel.active{display:block}
+  .panel img{width:100%; display:block}
+  .panel .cap{padding:12px 16px; font-size:12px; color:var(--ink2); border-top:1px solid var(--border); background:#fafafa}
+  .panel .cap code{background:#f0f2f8; padding:2px 6px; border-radius:6px; font-size:11px}
+  .note{margin-top:16px; padding:12px 16px; background:white; border:1px solid var(--border); border-radius:12px; font-size:13px; color:var(--ink2)}
+</style>
+</head>
+<body>
+<header>
+  <div class="wordmark"><span class="a">deal</span><span class="b">mate</span> <span style="font-weight:600; color:#65676b; font-size:13px; margin-left:8px;">Flow Mock — 2026-08-12 · PR #14 feat/deals-submit-extract @ 49f3f9a</span></div>
+  <nav>
+    <a href="/deals-2026-08-12-live.html">Live Gallery</a>
+    <a href="/dealmate-flow-mock-2026-08-12.html" class="active">Flow Mock</a>
+  </nav>
+</header>
+<main>
+  <h1>Dealmate Flow — Signup → Onboarding → Submit → Feed</h1>
+  <p class="sub">Clickable mock for Workplace post — browsed from <code>http://localhost:3000</code> (Playwright 1280×800@2x, light theme <code>glass</code> #f0f2f8 mesh). Top of latest PRs: <a href="https://github.com/metainternal-aai/aai-labs-dealmate/pull/14">PR #14</a> (newest of 14,13,12,11,10). Each tab below is a real capture from running local, not synthetic.</p>
+
+  <div class="flow-bar">
+    <span class="flow-step done"><span class="num">1</span> Signup</span><span class="arrow">→</span>
+    <span class="flow-step done"><span class="num">2</span> Login</span><span class="arrow">→</span>
+    <span class="flow-step done"><span class="num">3</span> Onboarding 3-step</span><span class="arrow">→</span>
+    <span class="flow-step done"><span class="num">4</span> Submit &amp; Extract</span><span class="arrow">→</span>
+    <span class="flow-step"><span class="num">5</span> Feed</span>
+  </div>
+
+  <div class="tabs">
+    <button class="active" data-tab="signup">1 · Signup</button>
+    <button data-tab="login">2 · Login</button>
+    <button data-tab="onboarding">3 · Onboarding</button>
+    <button data-tab="submit">4 · Submit</button>
+    <button data-tab="feed">5 · Feed</button>
+  </div>
+
+  <div id="signup" class="panel active">
+    <img src="/screenshots/signup-2026-08-12-real.png" alt="Signup">
+    <div class="cap"><b>1 · Signup</b> — <code>/auth/signup</code> <code>glass rounded-[28px] max-w-[920px]</code> Fraunces 42/56px — <code>POST /v1/users</code> 12-char → <code>/onboarding</code> · <code>signup-2026-08-12-real.png</code> 533KB</div>
+  </div>
+  <div id="login" class="panel">
+    <img src="/screenshots/login-2026-08-12-real.png" alt="Login">
+    <div class="cap"><b>2 · Login</b> — <code>/auth/login</code> <code>max-w-[560px] glass</code> Welcome back — <code>POST /v1/auth/login</code> · 531KB</div>
+  </div>
+  <div id="onboarding" class="panel">
+    <img src="/screenshots/onboarding-2026-08-12-real.png" alt="Onboarding">
+    <div class="cap"><b>3 · Onboarding</b> — <code>/onboarding</code> 3-step wizard (1: categories ≥3, 2: budget + merchants, 3: digest) → <code>PUT /v1/users/me/taste</code> · PR #12 c8c0b74 · 466KB</div>
+  </div>
+  <div id="submit" class="panel">
+    <img src="/screenshots/submit-2026-08-12-real.png" alt="Submit">
+    <div class="cap"><b>4 · Submit — Extract & Verify</b> — <code>/deals/submit</code> light <code>glass rounded-[20px]</code> SOURCE PAGE (<code>$1,197.99</code> → Amazon) + EXTRACTED DEAL 98/99/97/96/81/95/74/52% · Poll <code>b25bb2cb…</code> 988KB</div>
+  </div>
+  <div id="feed" class="panel">
+    <img src="/screenshots/feed-2026-08-12-real.png" alt="Feed">
+    <div class="cap"><b>5 · Feed</b> — <code>/feed</code> <code>Good morning — here's your top deals</code> personalized from 48 sources — 679KB</div>
+  </div>
+
+  <div class="note">
+    <b>For Workplace post:</b> Link this page as <code>http://localhost:3000/dealmate-flow-mock-2026-08-12.html</code> (local) or <code>/dealmate-flow-mock-2026-08-12.html</code> on Vercel preview (PR #14). This is the intern page equivalent — same pattern as prior <code>dealmate-profile-mock.html</code> but flow-aware with tabs, updated to match actual <code>globals.css</code> glass + #f0f2f8 mesh + Fraunces/Geist.
+    <br>Alternative gallery: <a href="/deals-2026-08-12-live.html">/deals-2026-08-12-live.html</a> (grid view of all 5 captures with parity table).
+  </div>
+</main>
+<script>
+  document.querySelectorAll('.tabs button').forEach(b=>{
+    b.addEventListener('click',()=>{
+      document.querySelectorAll('.tabs button').forEach(x=>x.classList.remove('active'));
+      document.querySelectorAll('.panel').forEach(p=>p.classList.remove('active'));
+      b.classList.add('active');
+      document.getElementById(b.dataset.tab).classList.add('active');
+    });
+  });
+</script>
+</body>
+</html>

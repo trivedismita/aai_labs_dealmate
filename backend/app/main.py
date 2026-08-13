@@ -101,6 +101,15 @@ app.add_middleware(
 
 register_exception_handlers(app)
 
+settings = get_settings()
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[settings.frontend_origin],
+    allow_credentials=True,
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allow_headers=["Content-Type", "Idempotency-Key", "X-CSRF-Token", REQUEST_ID_HEADER],
+)
+
 
 @app.middleware("http")
 async def request_id_middleware(request: Request, call_next):

@@ -398,7 +398,14 @@ def test_unbuilt_endpoints_are_marked_contract_only():
         if method in {"get", "post", "put", "patch", "delete"}
         and "x-dealmate-implementation" not in operation
     ]
-    assert sorted(unmarked) == ["GET /health", "GET /v1/merchants", "GET /v1/taxonomy"]
+    assert sorted(unmarked) == [
+        "GET /health",
+        "GET /v1/merchants",
+        "GET /v1/taxonomy",
+        "POST /v1/auth/login",
+        "POST /v1/auth/logout",
+        "POST /v1/users",
+    ]
 
 
 def test_generated_spec_file_is_valid_yaml_and_complete():

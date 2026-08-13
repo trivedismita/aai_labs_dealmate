@@ -1,21 +1,16 @@
-"""Session auth — API spec §6.1 and §F8.
-
-Cookie sessions, not Bearer JWT. The Profile spec said both; they need different
-defenses (Bearer needs XSS-safe storage, cookies need CSRF) and picking both
-means implementing neither properly. This is §11 Q4 — PROPOSED, needed Day 2.
-
-`INVALID_CREDENTIALS` deliberately does not distinguish an unknown email from a
-wrong password: the difference is a user-enumeration oracle.
-
-Status: contract-complete, behaviour pending (Week 2).
-"""
+"""Session auth — API spec §6.1 and §F8."""
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Response, status
+from typing import Annotated
 
+from fastapi import APIRouter, Cookie, Depends, Response, status
+from sqlalchemy.orm import Session
+
+from backend.app.db.session import get_session
 from backend.app.core.errors import responses
-from features.auth.backend.fixtures import example_user
+from features.auth.backend.service import login as login_user
+from features.auth.backend.service import logout as logout_user
 from features.auth.backend.schemas import (
     SESSION_COOKIE_NAME,
     SESSION_TTL_DAYS,
@@ -24,8 +19,6 @@ from features.auth.backend.schemas import (
 )
 
 router = APIRouter(prefix="/v1/auth", tags=["auth"])
-
-CONTRACT_ONLY = {"x-dealmate-implementation": "contract-only"}
 
 
 @router.post(
@@ -41,10 +34,13 @@ CONTRACT_ONLY = {"x-dealmate-implementation": "contract-only"}
         "and authenticates nothing. Do not treat a 200 here as a session."
     ),
     responses=responses(401, 422, 429),
-    openapi_extra=CONTRACT_ONLY,
 )
-def login(payload: LoginRequest, response: Response) -> UserResponse:
-    return UserResponse(user=example_user())
+def login(
+    payload: LoginRequest,
+    response: Response,
+    db: Annotated[Session, Depends(get_session)],
+) -> UserResponse:
+    return login_user(payload, response, db)
 
 
 @router.post(
@@ -53,8 +49,12 @@ def login(payload: LoginRequest, response: Response) -> UserResponse:
     summary="End the session",
     description="Deletes the session row and clears the cookie. Idempotent.",
     responses=responses(403),
-    openapi_extra=CONTRACT_ONLY,
 )
-def logout(response: Response) -> Response:
-    response.delete_cookie(SESSION_COOKIE_NAME, httponly=True, secure=True, samesite="lax")
-    return Response(status_code=status.HTTP_204_NO_CONTENT)
+def logout(
+    response: Response,
+    db: Annotated[Session, Depends(get_session)],
+    session_token: Annotated[str | None, Cookie(alias=SESSION_COOKIE_NAME)] = None,
+) -> Response:
+    logout_user(session_token, response, db)
+    response.status_code = status.HTTP_204_NO_CONTENT
+    return response

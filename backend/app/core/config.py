@@ -20,6 +20,10 @@ class Settings:
     csrf_secret: str = field(
         default_factory=lambda: os.getenv("CSRF_SECRET", "dev-csrf-secret-change-me")
     )
+    frontend_origin: str = field(
+        default_factory=lambda: os.getenv("FRONTEND_ORIGIN", "http://localhost:3000")
+    )
+    auth_cookie_secure: bool = field(default_factory=lambda: _flag("AUTH_COOKIE_SECURE", "1"))
 
     # Service stubs. API spec §7 — every external client sits behind an interface
     # with a deterministic default so the backend is testable without Kimi K3.

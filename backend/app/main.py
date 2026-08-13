@@ -84,30 +84,37 @@ app = FastAPI(
     openapi_tags=TAGS_METADATA,
 )
 
-# 1P hardening: CORS explicit origins from env, not "*". K3 version left broad "*" which violates spec §6.0 and allows credential leak.
-_settings = get_settings()
-_allowed_origins = [
-    o.strip()
-    for o in os.getenv("ALLOWED_ORIGINS", "http://localhost:3000").split(",")
-    if o.strip()
-]
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=_allowed_origins,
-    allow_credentials=True,
-    allow_methods=["GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"],
-    allow_headers=["Content-Type", "X-Request-Id", "x-csrf-token", "Authorization"],
-)
-
 register_exception_handlers(app)
 
+# 1P hardening: CORS explicit origins, not "*". K3 version left broad "*" which violates spec §6.0 and allows credential leak.
+# Merge of two hardening branches: main at f4c8165 had frontend_origin, our docs branch at a81e23e had ALLOWED_ORIGINS env.
+# Union: allow both frontend_origin (from settings) and extra origins from ALLOWED_ORIGINS env var, no wildcard.
 settings = get_settings()
+_env_origins = [
+    o.strip() for o in os.getenv("ALLOWED_ORIGINS", "").split(",") if o.strip()
+]
+# Combine frontend_origin + env list, dedup, no "*"
+_all_allowed = []
+for origin in [settings.frontend_origin] + _env_origins:
+    if origin not in _all_allowed and origin != "*":
+        _all_allowed.append(origin)
+if not _all_allowed:
+    _all_allowed = [settings.frontend_origin]
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[settings.frontend_origin],
+    allow_origins=_all_allowed,
     allow_credentials=True,
     allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-    allow_headers=["Content-Type", "Idempotency-Key", "X-CSRF-Token", REQUEST_ID_HEADER],
+    allow_headers=[
+        "Content-Type",
+        "Idempotency-Key",
+        "X-CSRF-Token",
+        "x-csrf-token",
+        REQUEST_ID_HEADER,
+        "X-Request-Id",
+        "Authorization",
+    ],
 )
 
 

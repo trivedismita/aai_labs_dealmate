@@ -409,6 +409,9 @@ def test_unbuilt_endpoints_are_marked_contract_only():
         if method in {"get", "post", "put", "patch", "delete"}
         and "x-dealmate-implementation" not in operation
     ]
+    # 1P hardening: merged main f4c8165 (PR10 auth + PR11 signup + PR14 deals-submit + PR15 hardening) + PR9 dedup c80f91d+b9a2b29
+    # PR9 poll_rss_feed is now implemented (was contract-only at 30d4b65), plus main's many endpoints now implemented
+    # Union of both expectations: main's 15 + our POST /internal/ingest/rss/{feed_id}/poll = 16
     assert sorted(unmarked) == [
         "GET /health",
         "GET /v1/deals",
@@ -417,6 +420,7 @@ def test_unbuilt_endpoints_are_marked_contract_only():
         "GET /v1/merchants",
         "GET /v1/taxonomy",
         "PATCH /v1/deals/{deal_id}",
+        "POST /internal/ingest/rss/{feed_id}/poll",
         "POST /v1/auth/login",
         "POST /v1/auth/logout",
         "POST /v1/deals",

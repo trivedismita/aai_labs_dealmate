@@ -4,6 +4,7 @@ import { FeedClient } from "./_components/FeedClient";
 import { ErrorState } from "./_components/FeedStates";
 import type { FeedResponse } from "./_lib/types";
 import { cookies } from "next/headers";
+import { UserMenu } from "../../components/UserMenu";
 
 export const dynamic = "force-dynamic";
 
@@ -33,12 +34,7 @@ export default async function FeedPage() {
             <span className="text-fb">deal</span>
             <span className="text-ink">mate</span>
           </span>
-          <div
-            className="flex h-8 w-8 items-center justify-center rounded-full bg-fb-light text-sm font-bold text-fb"
-            aria-label="Your account"
-          >
-            K
-          </div>
+          <UserMenu />
         </div>
       </header>
 

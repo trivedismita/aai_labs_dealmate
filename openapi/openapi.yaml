@@ -1551,14 +1551,22 @@ paths:
     post:
       tags:
       - internal
-      summary: Poll one RSS feed
+      summary: Poll one RSS feed (TTL + conditional GET + dedup)
       description: 'Skips silently when `now < last_polled_at + ttl_minutes`, returning `polled: false`.
-        Issues a conditional GET with the stored ETag / Last-Modified. Malformed XML is logged and counted,
-        never fatal — one bad feed must not stop the others.
+        Conditional GET with ETag / Last-Modified → 304 → `not_modified`. Every item seen goes into exactly
+        one bucket:
 
 
-        robots.txt is honoured before any page fetch, requests are rate-limited per domain, and the User-Agent
-        identifies the bot with a contact URL.'
+        - identical guid previously processed → skipped_guid (rss_seen_guids PK)
+
+        - same canonical fingerprint already a deal → skipped_existing_url
+
+        - merchant not in allowlist → skipped_merchant
+
+        - otherwise → enqueued
+
+
+        This is the dedup implementation for T283451410.'
       operationId: poll_rss_feed_internal_ingest_rss__feed_id__poll_post
       parameters:
       - name: feed_id
@@ -1586,7 +1594,6 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
-      x-dealmate-implementation: contract-only
   /health:
     get:
       tags:

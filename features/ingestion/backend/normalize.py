@@ -88,34 +88,35 @@ COUPON_RE = re.compile(r"coupon|promo code|code\s+([A-Z0-9]{4,})", re.I)
 
 
 def _parse_rfc822(s: str):
-    """Parse RSS pubDate (RFC822) or ISO to aware datetime."""
+    """Parse RSS pubDate (RFC822) or ISO to aware datetime. 1P hardened: don't fallback to now() on failure."""
     import datetime
 
     if not s:
-        return datetime.datetime.now(tz=timezone.utc)
+        return None
     try:
-        # email.utils does RFC822
         dt = email.utils.parsedate_to_datetime(s)
         if dt is not None:
             return dt
     except Exception:
         pass
     try:
-        # ISO8601
         import datetime as dt_mod
 
-        # handle Z
         iso = s.replace("Z", "+00:00")
         return dt_mod.datetime.fromisoformat(iso)
     except Exception:
         pass
-    return datetime.datetime.now(tz=timezone.utc)
+    # 1P: return None on failure so caller can set low confidence, not mask error with now()
+    return None
 
 
 def _parse_price_amount(s: str) -> str | None:
-    """Return decimal string like 156.47 from $156.50 etc."""
+    """Return decimal string like 156.47 from $156.50 etc. 1P hardened: cap input length."""
     if not s:
         return None
+    # Cap to prevent catastrophic backtracking on huge strings
+    if len(s) > 2000:
+        s = s[:2000]
     m = PRICE_RE.search(s)
     if not m:
         return None
@@ -149,7 +150,10 @@ def _extract_all_prices(*blobs: str) -> list[str]:
 
 
 def _merchant_from_envelope(env: dict[str, Any]) -> dict[str, Any]:
-    html = (env.get("content_html") or "") + (env.get("summary_html") or "")
+    # 1P: cap html at 2000 chars to prevent ReDoS on STORE_SLUG_RE
+    html = (env.get("content_html") or "")[:2000] + (env.get("summary_html") or "")[
+        :2000
+    ]
     m = STORE_SLUG_RE.search(html)
     slug = m.group(1).lower() if m else None
     if slug and slug in MERCHANT_MAP:
@@ -193,13 +197,26 @@ def _category_from_envelope(env: dict[str, Any], hints: list[str]) -> str:
 
 
 def _strip_utm(url: str) -> str:
+    """Drop utm_* params, keep rest. 1P hardened: handle encoded, max length 2000."""
     if not url:
         return url
-    # drop utm_*, keep rest
+    if len(url) > 2000:
+        url = url[:2000]
+    # drop utm_*, keep rest, handle &amp; and encoded
     base, sep, query = url.partition("?")
     if not query:
         return url
-    kept = [p for p in query.split("&") if not p.lower().startswith("utm_")]
+    # Decode html entity &amp; -> &
+    query = query.replace("&amp;", "&")
+    kept = []
+    for p in query.split("&"):
+        if not p:
+            continue
+        # Check key before =
+        key = p.split("=")[0].lower()
+        if key.startswith("utm_"):
+            continue
+        kept.append(p)
     return base + ("?" + "&".join(kept) if kept else "")
 
 
@@ -213,14 +230,18 @@ def normalize_envelope(
     import datetime
 
     fetched_at_str = env.get("fetched_at")
+    fetched_at_parsed = _parse_rfc822(fetched_at_str) if fetched_at_str else None
     fetched_at = (
-        _parse_rfc822(fetched_at_str)
-        if fetched_at_str
+        fetched_at_parsed
+        if fetched_at_parsed is not None
         else datetime.datetime.now(tz=timezone.utc)
     )
 
     published_at_str = env.get("published_at")
-    published_at = _parse_rfc822(published_at_str) if published_at_str else fetched_at
+    published_at_parsed = _parse_rfc822(published_at_str) if published_at_str else None
+    published_at = (
+        published_at_parsed if published_at_parsed is not None else fetched_at
+    )
 
     # IDs
     external_id = env.get("external_id") or env.get("url") or ""

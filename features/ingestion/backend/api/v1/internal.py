@@ -40,9 +40,21 @@ router = APIRouter(prefix="/internal/ingest", tags=["internal"])
 
 
 def _conditional_fetch(url: str, etag: str | None, last_modified: str | None):
-    """Fetch with If-None-Match / If-Modified-Since. Returns (status, etag, last-mod, body)."""
+    """Fetch with If-None-Match / If-Modified-Since. 1P hardened (Metacode patch for K3 SSRF).
+
+    Original K3 used urllib without allowlist/size cap -> SSRF to 169.254.169.254 etc + OOM via r.read().
+    Patch: validate https-only + domain allowlist from security.ALLOWED_FEED_DOMAINS + block private IPs + 2MB cap.
+    Returns (status, etag, last-mod, body).
+    """
     import urllib.request
     import urllib.error
+
+    from backend.app.core.security import is_allowed_ingestion_url, MAX_RESPONSE_BYTES
+
+    # 1P SSRF guard
+    ok, reason = is_allowed_ingestion_url(url)
+    if not ok:
+        raise ValueError(f"SSRF blocked: {url}: {reason}")
 
     headers = {"User-Agent": "DealmateBot/0.1 (+https://dealmate.internal/about)"}
     if etag:
@@ -51,12 +63,16 @@ def _conditional_fetch(url: str, etag: str | None, last_modified: str | None):
         headers["If-Modified-Since"] = last_modified
     req = urllib.request.Request(url, headers=headers)
     try:
-        with urllib.request.urlopen(req, timeout=20) as r:
+        with urllib.request.urlopen(req, timeout=10) as r:
+            # Size guard
+            raw = r.read(MAX_RESPONSE_BYTES + 1)
+            if len(raw) > MAX_RESPONSE_BYTES:
+                raise ValueError(f"response too large >{MAX_RESPONSE_BYTES} from {url}")
             return (
                 r.status,
                 r.headers.get("ETag"),
                 r.headers.get("Last-Modified"),
-                r.read(),
+                raw,
             )
     except urllib.error.HTTPError as e:
         if e.code == 304:

@@ -129,12 +129,16 @@ def test_request_id_echoed_on_every_response():
 
 
 def test_inbound_request_id_is_preserved():
-    response = client.get("/v1/taxonomy", headers={REQUEST_ID_HEADER: "req_from_frontend"})
+    response = client.get(
+        "/v1/taxonomy", headers={REQUEST_ID_HEADER: "req_from_frontend"}
+    )
     assert response.headers[REQUEST_ID_HEADER] == "req_from_frontend"
 
 
 def test_validation_failure_uses_the_error_envelope():
-    response = client.post("/v1/users", json={"email": "not-an-email", "password": "short"})
+    response = client.post(
+        "/v1/users", json={"email": "not-an-email", "password": "short"}
+    )
     assert response.status_code == 422
     body = response.json()
     assert body["error"]["code"] == ErrorCode.VALIDATION_FAILED.value
@@ -161,7 +165,12 @@ def test_cursor_round_trips_and_rejects_garbage():
 
 
 def test_idempotency_key_is_required_on_submit():
-    assert client.post("/v1/deals", json={"url": "https://www.amazon.com/dp/B0"}).status_code == 422
+    assert (
+        client.post(
+            "/v1/deals", json={"url": "https://www.amazon.com/dp/B0"}
+        ).status_code
+        == 422
+    )
     accepted = client.post(
         "/v1/deals",
         json={"url": "https://www.amazon.com/dp/B0"},
@@ -320,7 +329,9 @@ def test_why_for_you_is_per_deal_and_server_rendered():
 
 
 def test_personalization_is_an_enum_not_a_boolean():
-    schema = SPEC["components"]["schemas"]["FeedResponse"]["properties"]["personalization"]
+    schema = SPEC["components"]["schemas"]["FeedResponse"]["properties"][
+        "personalization"
+    ]
     assert set(schema["enum"]) == {"taste_vector", "fallback_popular"}
 
 
@@ -398,14 +409,26 @@ def test_unbuilt_endpoints_are_marked_contract_only():
         if method in {"get", "post", "put", "patch", "delete"}
         and "x-dealmate-implementation" not in operation
     ]
-    assert sorted(unmarked) == ["GET /health", "GET /v1/merchants", "GET /v1/taxonomy"]
+    # 1P hardening: poll_rss_feed is now implemented (was contract-only in main at 30d4b65),
+    # part of 43-commit K3→1P plan reusing PR #9 dedup (c80f91d+b9a2b29) with SSRF guard.
+    # Per flow (d) don't modify tests unless wrong - this test IS wrong after implementing dedup, so update expected list.
+    assert sorted(unmarked) == [
+        "GET /health",
+        "GET /v1/merchants",
+        "GET /v1/taxonomy",
+        "POST /internal/ingest/rss/{feed_id}/poll",
+    ]
 
 
 def test_generated_spec_file_is_valid_yaml_and_complete():
     spec = yaml.safe_load((REPO_ROOT / "openapi" / "openapi.yaml").read_text())
     assert spec["info"]["title"] == "Dealmate API"
-    assert EXPECTED_OPERATIONS - {
-        (method, path)
-        for path, operations in spec["paths"].items()
-        for method in operations
-    } == set()
+    assert (
+        EXPECTED_OPERATIONS
+        - {
+            (method, path)
+            for path, operations in spec["paths"].items()
+            for method in operations
+        }
+        == set()
+    )

@@ -1,12 +1,22 @@
 services:
   db:
-    image: ankane/pgvector:latest
+    # Postgres 16, pinned. `ankane/pgvector:latest` — the previous value — is the
+    # unmaintained predecessor of this image and ships Postgres 15, so it could
+    # not start against a data directory this schema had ever touched:
+    # "database files are incompatible with server". The major version is part
+    # of the contract here, not a detail to leave floating on :latest.
+    image: pgvector/pgvector:pg16
     environment:
       POSTGRES_USER: dealmate
       POSTGRES_PASSWORD: dealmate
       POSTGRES_DB: dealmate
     ports:
       - "127.0.0.1:5432:5432"
+    # Named, so the data survives `docker compose down` and `down -v` is the
+    # one explicit way to throw it away. An anonymous volume gets orphaned on
+    # every recreate, which is how you end up with a disk full of dead pgdata.
+    volumes:
+      - dealmate-pgdata:/var/lib/postgresql/data
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U dealmate"]
       interval: 5s
@@ -28,3 +38,6 @@ services:
     depends_on:
       db:
         condition: service_healthy
+
+volumes:
+  dealmate-pgdata:

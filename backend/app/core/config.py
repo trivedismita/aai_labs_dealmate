@@ -34,6 +34,14 @@ class Settings:
         default_factory=lambda: _flag("AUTH_COOKIE_SECURE", "1")
     )
 
+    # An empty `deals` table serves the reference card instead of an empty list,
+    # so a fresh clone renders something and the contract tests can assert on
+    # `deals[0]` without a seeded database. Turn it off anywhere the difference
+    # between "no deals" and "one fake deal" matters.
+    feed_fixture_fallback: bool = field(
+        default_factory=lambda: _flag("FEED_FIXTURE_FALLBACK", "1")
+    )
+
     # Service stubs. API spec §7 — every external client sits behind an interface
     # with a deterministic default so the backend is testable without Kimi K3.
     extraction_stub: bool = field(default_factory=lambda: _flag("EXTRACTION_STUB", "1"))

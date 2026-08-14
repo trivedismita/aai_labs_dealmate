@@ -10,8 +10,6 @@ Integrated behaviour (Week 2): persists to `taste_profiles` and marks
 
 from __future__ import annotations
 
-import hashlib
-import uuid
 from decimal import Decimal
 from typing import Annotated
 
@@ -20,30 +18,32 @@ from fastapi import APIRouter, Cookie, Depends, Header, Request
 from sqlalchemy.orm import Session
 
 from backend.app.core.errors import APIError, ErrorCode, responses
-from backend.app.db.session import get_session
-from backend.app.db.types import VECTOR_DIM
 from backend.app.core.wire import utcnow
+from backend.app.db.session import get_session
 from features.auth.backend.models import Session as SessionModel
 from features.auth.backend.models import User as UserModel
-from features.auth.backend.schemas import CSRF_COOKIE_NAME, SESSION_COOKIE_NAME
+from features.auth.backend.schemas import SESSION_COOKIE_NAME
+from features.auth.backend.session import hash_token as _hash_token
+from features.auth.backend.session import resolve_session
 from features.deals.backend.taxonomy import (
     ATTRIBUTE_SLUGS,
     BRANDS,
     CATEGORY_SLUGS,
     MERCHANT_IDS,
 )
-from features.profile.backend.models import TasteProfile
+from features.feed.backend.models import BehavioralEvent
 from features.profile.backend.embedding import (
     compute_explicit_vector,
     compute_taste_vector,
 )
+from features.profile.backend.models import TasteProfile
 from features.profile.backend.schemas import (
+    PriceRange,
     RecomputeResponse,
     TasteProfileOut,
     TasteProfileResponse,
     UpdateTasteProfileRequest,
     UpdateTasteProfileResponse,
-    PriceRange,
 )
 
 router = APIRouter(prefix="/v1/users/me/taste", tags=["profile"])
@@ -56,28 +56,35 @@ CONTRACT_ONLY = {"x-dealmate-implementation": "contract-only"}
 BRAND_SLUGS = frozenset(b.slug for b in BRANDS)
 
 
-def _hash_token(token: str) -> bytes:
-    return hashlib.sha256(token.encode("utf-8")).digest()
-
-
 def _get_user_from_session(
     db: Session,
     session_token: str | None,
 ) -> UserModel | None:
-    if not session_token:
+    return resolve_session(db, session_token)[1]
+
+
+def taste_profile_for_user(db: Session, user: UserModel) -> TasteProfileOut | None:
+    """The §6.1 taste profile projection, or None before onboarding.
+
+    Shared with `GET /v1/users/me`, which returns the same object inline so the
+    shell does not need a second round trip to render.
+    """
+    row = db.get(TasteProfile, user.id)
+    if row is None:
         return None
-    try:
-        row = db.scalar(
-            sa.select(SessionModel).where(
-                SessionModel.token_hash == _hash_token(session_token),
-                SessionModel.expires_at > utcnow(),
-            )
-        )
-        if row is None:
-            return None
-        return db.get(UserModel, row.user_id)
-    except Exception:
-        return None
+    return TasteProfileOut(
+        categories=list(row.categories or []),
+        attributes=list(row.attributes or []),
+        brands=list(row.brands or []),
+        merchants=list(row.merchants or []),
+        price_range=PriceRange(
+            min=str(row.price_min) if row.price_min is not None else None,
+            max=str(row.price_max) if row.price_max is not None else None,
+            currency=row.currency or "USD",
+        ),
+        budget_preference=row.budget_preference,  # type: ignore[arg-type]
+        updated_at=row.updated_at,
+    )
 
 
 def _check_csrf(
@@ -137,7 +144,6 @@ def _to_price_decimal(value: str | None) -> Decimal | None:
     summary="Read the taste profile",
     description="Empty arrays mean onboarding was skipped, not that the read failed.",
     responses=responses(401),
-    openapi_extra=CONTRACT_ONLY,
 )
 def get_taste(
     request: Request,
@@ -149,23 +155,8 @@ def get_taste(
         user = _get_user_from_session(db, session_token)
         if user is None:
             return TasteProfileResponse(taste_profile=TasteProfileOut())
-        row = db.get(TasteProfile, user.id)
-        if row is None:
-            return TasteProfileResponse(taste_profile=TasteProfileOut())
         return TasteProfileResponse(
-            taste_profile=TasteProfileOut(
-                categories=list(row.categories or []),
-                attributes=list(row.attributes or []),
-                brands=list(row.brands or []),
-                merchants=list(row.merchants or []),
-                price_range=PriceRange(
-                    min=str(row.price_min) if row.price_min is not None else None,
-                    max=str(row.price_max) if row.price_max is not None else None,
-                    currency=row.currency or "USD",
-                ),
-                budget_preference=row.budget_preference,  # type: ignore
-                updated_at=row.updated_at,
-            )
+            taste_profile=taste_profile_for_user(db, user) or TasteProfileOut()
         )
     except APIError:
         raise
@@ -185,7 +176,6 @@ def get_taste(
         "explicit vector, which is also the drift anchor for behavioural nudges (§F5)."
     ),
     responses=responses(401, 403, 422),
-    openapi_extra=CONTRACT_ONLY,
 )
 def put_taste(
     payload: UpdateTasteProfileRequest,
@@ -343,14 +333,55 @@ def put_taste(
     description=(
         "The nudge job runs nightly, which gives roughly three cycles before demo. "
         "This endpoint makes the behavioural loop demonstrable without waiting for "
-        "02:00 UTC."
+        "02:00 UTC.\n\n"
+        "`vector_updated: false` means there was nothing to recompute — no taste "
+        "profile yet — not that the recompute failed."
     ),
     responses=responses(401, 403),
-    openapi_extra=CONTRACT_ONLY,
 )
 def recompute_taste(
     request: Request,
     db: Annotated[Session, Depends(get_session)],
     session_token: Annotated[str | None, Cookie(alias=SESSION_COOKIE_NAME)] = None,
 ) -> RecomputeResponse:
+    user = _get_user_from_session(db, session_token)
+    if user is None:
+        raise APIError(ErrorCode.UNAUTHENTICATED, "Sign in to continue.")
+
+    row = db.get(TasteProfile, user.id)
+    if row is None:
+        return RecomputeResponse(vector_updated=False)
+
+    # §F5: the explicit vector stays the anchor and behaviour only nudges it.
+    # Recomputing the explicit part from the stored answers rather than reusing
+    # the stored vector means a drifted vector can always be pulled back to what
+    # the user actually said during onboarding.
+    explicit = compute_explicit_vector(
+        list(row.categories or []),
+        list(row.attributes or []),
+        list(row.brands or []),
+        list(row.merchants or []),
+        str(row.price_min) if row.price_min is not None else None,
+        str(row.price_max) if row.price_max is not None else None,
+        row.currency,
+        row.budget_preference,
+    )
+    events = db.execute(
+        sa.select(BehavioralEvent.deal_id)
+        .where(
+            BehavioralEvent.user_id == user.id,
+            # Saves and votes are intent. Opens are curiosity and hides are
+            # noise-rejection; neither says "more like this".
+            BehavioralEvent.action.in_(["save", "vote"]),
+        )
+        .order_by(BehavioralEvent.created_at.desc())
+        .limit(200)
+    ).all()
+
+    row.explicit_vector = explicit  # type: ignore[assignment]
+    row.taste_vector = compute_taste_vector(  # type: ignore[assignment]
+        explicit, [{"deal_id": str(deal_id)} for (deal_id,) in events]
+    )
+    row.updated_at = utcnow()
+    row.version = (row.version or 0) + 1
     return RecomputeResponse(vector_updated=True)

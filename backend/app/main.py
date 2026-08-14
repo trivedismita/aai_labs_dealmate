@@ -11,9 +11,8 @@ drift from the implementation.
 
 from __future__ import annotations
 
-import uuid
-
 import os
+import uuid
 
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
@@ -170,9 +169,27 @@ def health_check() -> HealthResponse:
     tags=["internal"],
     response_model=InternalHealthResponse,
     summary="Dependency health (§6.8)",
-    openapi_extra={"x-dealmate-implementation": "contract-only"},
 )
 def internal_health() -> InternalHealthResponse:
+    """Reports what each dependency actually is, not what it should be.
+
+    A health endpoint that answers `db: "unknown"` because nobody wired the
+    check is worse than no health endpoint — it looks answered.
+    """
+    from sqlalchemy import text
+
+    from backend.app.db.session import get_engine
+
+    try:
+        with get_engine().connect() as connection:
+            connection.execute(text("SELECT 1"))
+        db_status = "ok"
+    except Exception:
+        db_status = "unreachable"
+
+    current = get_settings()
     return InternalHealthResponse(
-        db="unknown", extraction_client="stub", embedding_client="stub"
+        db=db_status,
+        extraction_client="stub" if current.extraction_stub else "kimi",
+        embedding_client="stub" if current.embedding_stub else "kimi",
     )

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import secrets
 from datetime import timedelta
 
@@ -18,6 +17,7 @@ from backend.app.core.errors import APIError, ErrorCode
 from backend.app.core.wire import utcnow
 from features.auth.backend.models import Session as SessionModel
 from features.auth.backend.models import User as UserModel
+from features.auth.backend.session import hash_token as _hash_token
 from features.auth.backend.schemas import (
     CSRF_COOKIE_NAME,
     SESSION_COOKIE_NAME,
@@ -78,7 +78,7 @@ def logout(session_token: str | None, response: Response, db: Session) -> None:
             )
         )
 
-    _clear_auth_cookies(response)
+    clear_auth_cookies(response)
 
 
 def _find_user_by_email(db: Session, email: str) -> UserModel | None:
@@ -138,7 +138,7 @@ def _start_session(response: Response, db: Session, user: UserModel) -> None:
     )
 
 
-def _clear_auth_cookies(response: Response) -> None:
+def clear_auth_cookies(response: Response) -> None:
     settings = get_settings()
     response.delete_cookie(
         SESSION_COOKIE_NAME,
@@ -154,10 +154,6 @@ def _clear_auth_cookies(response: Response) -> None:
         samesite="lax",
         path="/",
     )
-
-
-def _hash_token(token: str) -> bytes:
-    return hashlib.sha256(token.encode("utf-8")).digest()
 
 
 def _to_user_schema(user: UserModel) -> User:

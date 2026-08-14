@@ -3,20 +3,28 @@
 Two-step create by design. `POST /v1/alerts/parse` interprets the natural
 language and creates nothing; the user edits the parsed chips; `POST /v1/alerts`
 then creates and re-validates server-side. A single endpoint that both parsed
-and created would give the user no chance to correct a misparse.
-
-Status: contract-complete, behaviour pending (Week 3).
+and created would give the user no chance to correct a misparse — and a misparse
+that becomes an alert is invisible, because a wrong alert looks exactly like an
+alert that has simply not fired yet.
 """
 
 from __future__ import annotations
 
 import uuid
-from datetime import datetime, timezone
+from typing import Annotated
 
-from fastapi import APIRouter, Response, status
+import sqlalchemy as sa
+from fastapi import APIRouter, Depends, Response, status
+from sqlalchemy.orm import Session
 
-from backend.app.core.errors import responses
+from backend.app.core.errors import APIError, ErrorCode, responses
 from backend.app.core.pagination import DEFAULT_LIMIT, Cursor, Limit
+from backend.app.core.wire import utcnow
+from backend.app.db.session import get_session
+from features.alerts.backend.matching import backfill_alert, match_counts
+from features.alerts.backend.models import Alert as AlertModel
+from features.alerts.backend.models import AlertMatch
+from features.alerts.backend.parser import parse_alert, validate_parsed
 from features.alerts.backend.schemas import (
     MAX_ACTIVE_ALERTS_PER_USER,
     Alert,
@@ -29,26 +37,17 @@ from features.alerts.backend.schemas import (
     ParsedAlert,
     PatchAlertRequest,
 )
+from features.auth.backend.session import (
+    CsrfHeader,
+    CurrentUser,
+    SessionContext,
+    check_csrf,
+)
+from features.deals.backend.models import Deal, Merchant
 from features.feed.backend.schemas import FeedResponse
+from features.feed.backend.service import to_feed_deal
 
 router = APIRouter(prefix="/v1/alerts", tags=["alerts"])
-
-CONTRACT_ONLY = {"x-dealmate-implementation": "contract-only"}
-
-
-def _example_alert(raw_nl_input: str, parsed: ParsedAlert) -> Alert:
-    now = datetime(2026, 8, 4, 14, 30, 0, tzinfo=timezone.utc)
-    return Alert(
-        id=uuid.UUID("1c9d5f70-6a2e-4f81-b3d6-0e7a9c4b2f11"),
-        raw_nl_input=raw_nl_input,
-        parsed=parsed,
-        ambiguities=[],
-        status="active",
-        scope="new_deals_only",
-        match_count=0,
-        created_at=now,
-        updated_at=now,
-    )
 
 
 @router.post(
@@ -57,29 +56,16 @@ def _example_alert(raw_nl_input: str, parsed: ParsedAlert) -> Alert:
     summary="Interpret a natural-language alert (creates nothing)",
     description=(
         "Every parsed value is validated against the taxonomy. Unrecognised tokens "
-        "go to `ambiguities` — the model never invents an enum value, because an "
+        "go to `ambiguities` — the parser never invents an enum value, because an "
         "invented slug would silently match nothing forever.\n\n"
         "Rate limit: 30 / hour / user (LLM cost)."
     ),
     responses=responses(401, 403, 422, 429),
-    openapi_extra=CONTRACT_ONLY,
 )
-def parse_alert(payload: ParseAlertRequest) -> ParseAlertResponse:
+def parse(payload: ParseAlertRequest) -> ParseAlertResponse:
+    parsed, confidence, ambiguities = parse_alert(payload.raw_nl_input)
     return ParseAlertResponse(
-        parsed=ParsedAlert(
-            category="electronics.tv", attributes=["oled"], max_price=None, currency="USD"
-        ),
-        confidence={"category": 0.95, "attributes": 0.88, "max_price": 0.0},
-        ambiguities=[
-            Ambiguity(
-                token="cheap", reason="No price given", suggestions=["Set a maximum price"]
-            ),
-            Ambiguity(
-                token="big",
-                reason="Ambiguous size",
-                suggestions=["55-inch", "65-inch", "75-inch"],
-            ),
-        ],
+        parsed=parsed, confidence=confidence, ambiguities=ambiguities
     )
 
 
@@ -94,10 +80,50 @@ def parse_alert(payload: ParseAlertRequest) -> ParseAlertResponse:
         f"{MAX_ACTIVE_ALERTS_PER_USER} active alerts per user."
     ),
     responses=responses(401, 403, 422),
-    openapi_extra=CONTRACT_ONLY,
 )
-def create_alert(payload: CreateAlertRequest) -> AlertResponse:
-    return AlertResponse(alert=_example_alert(payload.raw_nl_input, payload.parsed))
+def create_alert(
+    payload: CreateAlertRequest,
+    user: CurrentUser,
+    context: SessionContext,
+    db: Annotated[Session, Depends(get_session)],
+    csrf_token: CsrfHeader = None,
+) -> AlertResponse:
+    check_csrf(context[0], csrf_token)
+
+    active = db.scalar(
+        sa.select(sa.func.count())
+        .select_from(AlertModel)
+        .where(AlertModel.user_id == user.id, AlertModel.status == "active")
+    )
+    if active >= MAX_ACTIVE_ALERTS_PER_USER:
+        raise APIError(
+            ErrorCode.VALIDATION_FAILED,
+            f"You already have {MAX_ACTIVE_ALERTS_PER_USER} active alerts. "
+            "Pause or delete one first.",
+            field="alerts",
+        )
+
+    parsed = validate_parsed(payload.parsed)
+    if parsed.category is None and not parsed.attributes and parsed.max_price is None:
+        raise APIError(
+            ErrorCode.VALIDATION_FAILED,
+            "An alert needs at least a category, an attribute, or a maximum price — "
+            "otherwise it would match every deal.",
+            field="parsed",
+        )
+
+    row = AlertModel(
+        user_id=user.id,
+        raw_nl_input=payload.raw_nl_input,
+        parsed=parsed.model_dump(mode="json"),
+        confidence={},
+        ambiguities=[],
+        status="active",
+        scope="new_deals_only",
+    )
+    db.add(row)
+    db.flush()
+    return AlertResponse(alert=_to_schema(row, match_count=0))
 
 
 @router.get(
@@ -109,21 +135,25 @@ def create_alert(payload: CreateAlertRequest) -> AlertResponse:
         "that it matches deals posted from now on."
     ),
     responses=responses(401),
-    openapi_extra=CONTRACT_ONLY,
 )
-def list_alerts() -> AlertListResponse:
+def list_alerts(
+    context: SessionContext,
+    db: Annotated[Session, Depends(get_session)],
+) -> AlertListResponse:
+    _, user = context
+    if user is None:
+        # Nobody else's alerts are reachable here, and 401-ing the shell's first
+        # paint is noisier than an honest empty list.
+        return AlertListResponse(alerts=[])
+
+    rows = db.scalars(
+        sa.select(AlertModel)
+        .where(AlertModel.user_id == user.id)
+        .order_by(AlertModel.created_at.desc())
+    ).all()
+    counts = match_counts(db, [row.id for row in rows])
     return AlertListResponse(
-        alerts=[
-            _example_alert(
-                "65-inch OLED under $800",
-                ParsedAlert(
-                    category="electronics.tv",
-                    attributes=["oled", "65-inch"],
-                    max_price="800.00",
-                    currency="USD",
-                ),
-            )
-        ]
+        alerts=[_to_schema(row, counts.get(row.id, 0)) for row in rows]
     )
 
 
@@ -132,14 +162,30 @@ def list_alerts() -> AlertListResponse:
     response_model=AlertResponse,
     summary="Edit or pause an alert",
     responses=responses(401, 403, 404, 422),
-    openapi_extra=CONTRACT_ONLY,
 )
-def patch_alert(alert_id: uuid.UUID, payload: PatchAlertRequest) -> AlertResponse:
-    alert = _example_alert("65-inch OLED under $800", payload.parsed or ParsedAlert())
+def patch_alert(
+    alert_id: uuid.UUID,
+    payload: PatchAlertRequest,
+    user: CurrentUser,
+    context: SessionContext,
+    db: Annotated[Session, Depends(get_session)],
+    csrf_token: CsrfHeader = None,
+) -> AlertResponse:
+    check_csrf(context[0], csrf_token)
+    row = _owned(db, alert_id, user)
+
+    if payload.parsed is not None:
+        row.parsed = validate_parsed(payload.parsed).model_dump(mode="json")
+        # New criteria, same creation date: re-test the deals published since
+        # the alert was made, which the old criteria may have skipped.
+        backfill_alert(db, row)
     if payload.status is not None:
-        alert.status = payload.status
-    alert.id = alert_id
-    return AlertResponse(alert=alert)
+        row.status = payload.status
+    row.updated_at = utcnow()
+    db.flush()
+
+    counts = match_counts(db, [row.id])
+    return AlertResponse(alert=_to_schema(row, counts.get(row.id, 0)))
 
 
 @router.delete(
@@ -147,9 +193,16 @@ def patch_alert(alert_id: uuid.UUID, payload: PatchAlertRequest) -> AlertRespons
     status_code=status.HTTP_204_NO_CONTENT,
     summary="Delete an alert",
     responses=responses(401, 403, 404),
-    openapi_extra=CONTRACT_ONLY,
 )
-def delete_alert(alert_id: uuid.UUID) -> Response:
+def delete_alert(
+    alert_id: uuid.UUID,
+    user: CurrentUser,
+    context: SessionContext,
+    db: Annotated[Session, Depends(get_session)],
+    csrf_token: CsrfHeader = None,
+) -> Response:
+    check_csrf(context[0], csrf_token)
+    db.delete(_owned(db, alert_id, user))
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
@@ -163,11 +216,53 @@ def delete_alert(alert_id: uuid.UUID) -> Response:
         "ranked, not why they matched."
     ),
     responses=responses(401, 403, 404),
-    openapi_extra=CONTRACT_ONLY,
 )
 def list_alert_matches(
-    alert_id: uuid.UUID, cursor: Cursor = None, limit: Limit = DEFAULT_LIMIT
+    alert_id: uuid.UUID,
+    user: CurrentUser,
+    db: Annotated[Session, Depends(get_session)],
+    cursor: Cursor = None,
+    limit: Limit = DEFAULT_LIMIT,
 ) -> FeedResponse:
+    _owned(db, alert_id, user)
+
+    rows = db.execute(
+        sa.select(Deal, Merchant)
+        .join(Merchant, Merchant.id == Deal.merchant_id)
+        .join(AlertMatch, AlertMatch.deal_id == Deal.deal_id)
+        .where(AlertMatch.alert_id == alert_id)
+        .order_by(AlertMatch.matched_at.desc())
+        .limit(limit)
+    ).all()
+
     return FeedResponse(
-        personalization="taste_vector", needs_onboarding=False, deals=[], next_cursor=None
+        # Matches are ordered by when they matched, not by taste. Reporting
+        # taste_vector here would misdescribe how these cards were ranked.
+        personalization="fallback_popular",
+        needs_onboarding=False,
+        deals=[to_feed_deal(deal, merchant) for deal, merchant in rows],
+        next_cursor=None,
+    )
+
+
+def _owned(db: Session, alert_id: uuid.UUID, user) -> AlertModel:
+    row = db.get(AlertModel, alert_id)
+    # 404 rather than 403 for someone else's alert: a 403 confirms the id exists,
+    # which is a membership oracle over other people's data.
+    if row is None or row.user_id != user.id:
+        raise APIError(ErrorCode.NOT_FOUND, "Alert not found.")
+    return row
+
+
+def _to_schema(row: AlertModel, match_count: int) -> Alert:
+    return Alert(
+        id=row.id,
+        raw_nl_input=row.raw_nl_input,
+        parsed=ParsedAlert(**(row.parsed or {})),
+        ambiguities=[Ambiguity(**a) for a in (row.ambiguities or [])],
+        status=row.status,
+        scope=row.scope,
+        match_count=match_count,
+        created_at=row.created_at,
+        updated_at=row.updated_at,
     )

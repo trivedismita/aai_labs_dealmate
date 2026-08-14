@@ -1,287 +1,557 @@
+"""Deals — submit, correct, publish. API spec §6.3.
+
+Everything here is database-backed, including drafts. That matters for one
+reason: `correction_events` foreign-keys `deals` with ON DELETE RESTRICT, so a
+correction cannot be recorded against a draft that only exists in a dict. Since
+the corrections *are* the research output this product is built to produce
+(§4.5 — this becomes DealExtractionBench), the draft has to be a real row from
+the moment it is submitted, not from the moment it is published.
+
+Extraction is still a stub (§7): `EXTRACTION_STUB=1` means no model is called
+and the confidence scores are derived from the deal id. The stub is synchronous,
+so a submit returns `extracting` and the first poll flips it to `needs_review`,
+which is the state machine a real async extractor would drive.
+"""
+
 from __future__ import annotations
 
 import re
 import uuid
 from datetime import datetime, timezone
+from decimal import Decimal, InvalidOperation
+from typing import Annotated, Any
 
-from fastapi import APIRouter, Header, HTTPException, Response, status
+import sqlalchemy as sa
+from fastapi import APIRouter, Depends, Header, HTTPException, Response, status
+from sqlalchemy.orm import Session
 
+from backend.app.core.wire import rfc3339
+from backend.app.db.session import get_session
+from features.auth.backend.models import User as UserModel
+from features.auth.backend.session import (
+    CsrfHeader,
+    OptionalUser,
+    SessionContext,
+    check_csrf,
+)
+from features.deals.backend.models import CorrectionEvent, Deal, ExtractionRun, Merchant
 from features.deals.backend.service import (
     canonicalize_url,
     fingerprint_for,
     run_extraction_stub,
 )
+from features.deals.backend.taxonomy import CATEGORY_SLUGS
+from features.deals.backend.taxonomy import MERCHANTS as MERCHANT_SEED
+from features.feed.backend.models import UserDealState
 
 router = APIRouter(prefix="/v1/deals", tags=["deals"])
 
-# In-memory store for brief PR (real DB wiring follows in next PR)
-_DEALS: dict[str, dict] = {}
-_IDEMPOTENCY: dict[str, str] = {}
+#: Process-local, and deliberately not the durable guard. The unique index on
+#: `deals.canonical_url` is what actually prevents a duplicate across restarts
+#: and across processes; this map only lets a client retry the same key and get
+#: 202 with the same id back rather than a 409. The `idempotency_keys` table
+#: cannot serve here because its primary key includes `user_id`, and §6.3 submit
+#: is reachable without a session.
+_IDEMPOTENCY: dict[str, uuid.UUID] = {}
+
+EXTRACTION_MODEL = "extraction-stub"
+EXTRACTION_MODEL_VERSION = "v0"
+
+#: Editable in the review UI. Everything else is derived or internal.
+EDITABLE_FIELDS = ["title", "price.current", "price.list", "category"]
+#: §6.3: publish must echo these back, so a misread merchant or price cannot be
+#: published by clicking through.
+CRITICAL_FIELDS = ["merchant.id", "price.current", "price.currency"]
+
+MAX_RETRIES = 3
+
+
+def _fail(code: str, message: str, http_status: int) -> HTTPException:
+    return HTTPException(
+        status_code=http_status, detail={"error": {"code": code, "message": message}}
+    )
+
+
+# --------------------------------------------------------------------------- #
+# URL validation — reads the merchant allowlist, not a second copy of it
+# --------------------------------------------------------------------------- #
+
+
+def match_allowlist(db: Session, url: str) -> str | None:
+    """Return the merchant id whose `url_patterns` accept this URL.
+
+    Reads the same rows `GET /v1/merchants` serves, so the allowlist cannot be
+    accurate in one place and stale in the other. Falls back to the in-process
+    seed those rows were loaded from when the database is unreachable — the same
+    arrangement that keeps `GET /v1/taxonomy` answerable with no database.
+    """
+    try:
+        candidates = db.execute(
+            sa.select(Merchant.id, Merchant.url_patterns).where(
+                Merchant.enabled.is_(True)
+            )
+        ).all()
+    except Exception:
+        candidates = [(m.id, m.url_patterns) for m in MERCHANT_SEED]
+
+    for merchant_id, patterns in candidates:
+        for pattern in patterns or []:
+            try:
+                if re.match(pattern, url, flags=re.IGNORECASE):
+                    return merchant_id
+            except re.error:
+                continue
+    return None
 
 
 @router.post("/validate-url")
-def validate_url(body: dict):
-    url = body.get("url", "")
-    # allowlist regex only, no fetch
-    allowed = re_match_allowlist(url)
-    if allowed:
-        try:
-            canon = canonicalize_url(url)
-        except ValueError:
-            return {"valid": False, "reason": "Malformed URL"}
-        return {"valid": True, "merchant_id": allowed, "canonical_url": canon}
-    return {"valid": False, "reason": "Unsupported merchant"}
+def validate_url(body: dict, db: Annotated[Session, Depends(get_session)]):
+    url = (body.get("url") or "").strip()
+    if not url:
+        return {"valid": False, "reason": "Enter a deal URL"}
+    merchant_id = match_allowlist(db, url)
+    if not merchant_id:
+        return {"valid": False, "reason": "Unsupported merchant"}
+    try:
+        canonical = canonicalize_url(url)
+    except ValueError:
+        return {"valid": False, "reason": "Malformed URL"}
+    return {"valid": True, "merchant_id": merchant_id, "canonical_url": canonical}
 
 
-def re_match_allowlist(url: str) -> str | None:
-    patterns = {
-        "amazon": r"amazon\.com",
-        "bestbuy": r"bestbuy\.com",
-        "walmart": r"walmart\.com",
-        "target": r"target\.com",
-        "newegg": r"newegg\.com",
-    }
-    low = url.lower()
-    for mid, pat in patterns.items():
-        if re.search(pat, low):
-            return mid
-    return None
+# --------------------------------------------------------------------------- #
+# Submit
+# --------------------------------------------------------------------------- #
 
 
 @router.post("", status_code=status.HTTP_202_ACCEPTED)
 def create_deal(
     body: dict,
     response: Response,
+    db: Annotated[Session, Depends(get_session)],
+    user: OptionalUser = None,
     idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
 ):
     if not idempotency_key:
-        raise HTTPException(
-            status_code=422,
-            detail={
-                "error": {
-                    "code": "MISSING_IDEMPOTENCY_KEY",
-                    "message": "Idempotency-Key required",
-                }
-            },
-        )
-    url = body.get("url")
+        raise _fail("MISSING_IDEMPOTENCY_KEY", "Idempotency-Key required", 422)
+
+    replayed = _IDEMPOTENCY.get(idempotency_key)
+    if replayed is not None:
+        return _accepted(response, replayed)
+
+    url = (body.get("url") or "").strip()
     if not url:
-        raise HTTPException(
-            status_code=422,
-            detail={"error": {"code": "VALIDATION_FAILED", "message": "url required"}},
-        )
-    # dedupe Idempotency-Key
-    if idempotency_key in _IDEMPOTENCY:
-        deal_id = _IDEMPOTENCY[idempotency_key]
-        return {
-            "deal_id": deal_id,
-            "status": "extracting",
-            "poll_url": f"/v1/deals/{deal_id}",
-            "poll_after_ms": 1500,
-        }
-    # validate
-    merchant = re_match_allowlist(url)
-    if not merchant:
-        raise HTTPException(
-            status_code=422,
-            detail={
-                "error": {
-                    "code": "VALIDATION_FAILED",
-                    "message": "Unsupported merchant",
-                }
-            },
-        )
-    canon = canonicalize_url(url)
-    # dedupe L1 canonical_url
-    for d in _DEALS.values():
-        if d["canonical_url"] == canon:
-            raise HTTPException(
-                status_code=409,
-                detail={
-                    "error": {
-                        "code": "DUPLICATE_DEAL",
-                        "message": "Duplicate canonical_url",
-                    }
-                },
-            )
-    deal_id = str(uuid.uuid4())
-    fp = fingerprint_for(canon, 'LG C4 65" OLED', "1197.99", merchant)
-    stub = run_extraction_stub(deal_id)
-    _DEALS[deal_id] = {
-        "deal_id": deal_id,
-        "url": url,
-        "canonical_url": canon,
-        "merchant_id": merchant,
-        "fingerprint": fp,
-        "status": "needs_review",
-        "created_at": datetime.now(timezone.utc).isoformat(),
-        "updated_at": datetime.now(timezone.utc).isoformat(),
-        "title": 'LG C4 65" OLED evo 4K TV (OLED65C4PUA)',
-        "price_current": "1197.99",
-        "price_list": "2699.99",
-        "price_currency": "USD",
-        "category": "electronics.tv",
-        "field_confidence": stub["field_confidence"],
-        "evidence": stub["evidence"],
-        "overall_confidence": stub["overall"],
-    }
-    _IDEMPOTENCY[idempotency_key] = deal_id
+        raise _fail("VALIDATION_FAILED", "url required", 422)
+
+    merchant_id = match_allowlist(db, url)
+    if not merchant_id:
+        raise _fail("VALIDATION_FAILED", "Unsupported merchant", 422)
+
+    try:
+        canonical = canonicalize_url(url)
+    except ValueError as exc:
+        raise _fail("MALFORMED_URL", "Malformed URL", 422) from exc
+
+    # Dedupe layer 1 (§3.6). The unique index would raise anyway; checking first
+    # turns an IntegrityError into the documented 409.
+    if db.scalar(sa.select(Deal.deal_id).where(Deal.canonical_url == canonical)):
+        raise _fail("DUPLICATE_DEAL", "Duplicate canonical_url", 409)
+
+    deal = _create_draft(db, canonical, merchant_id, user)
+    _IDEMPOTENCY[idempotency_key] = deal.deal_id
+    return _accepted(response, deal.deal_id)
+
+
+def _accepted(response: Response, deal_id: uuid.UUID) -> dict:
     response.headers["Location"] = f"/v1/deals/{deal_id}"
     return {
-        "deal_id": deal_id,
+        "deal_id": str(deal_id),
         "status": "extracting",
         "poll_url": f"/v1/deals/{deal_id}",
         "poll_after_ms": 1500,
     }
 
 
-@router.get("/{deal_id}")
-def get_deal(deal_id: str):
-    d = _DEALS.get(deal_id)
-    if not d:
-        raise HTTPException(
-            status_code=404,
-            detail={"error": {"code": "NOT_FOUND", "message": "Deal not found"}},
+def _create_draft(
+    db: Session, canonical: str, merchant_id: str, user: UserModel | None
+) -> Deal:
+    """Insert the draft as `extracting`. The first poll runs the stub."""
+    product_key = canonical.rstrip("/").rsplit("/", maxsplit=1)[-1] or "unknown"
+    deal = Deal(
+        canonical_url=canonical,
+        # Recomputed on every PATCH — this is dedupe layer 2, and a correction
+        # to the title or price changes what the deal *is*.
+        fingerprint=fingerprint_for(canonical, product_key, "0.00", merchant_id),
+        product_key=product_key,
+        status="extracting",
+        source_type="user_submit",
+        submitted_by_user_id=user.id if user else None,
+        merchant_id=merchant_id,
+        title=_title_from(product_key),
+        category_slug="electronics.tv",
+        price_current=Decimal("0.00"),
+        price_currency="USD",
+        availability="unknown",
+        extraction_model=EXTRACTION_MODEL,
+        extraction_model_version=EXTRACTION_MODEL_VERSION,
+    )
+    db.add(deal)
+    db.flush()
+    return deal
+
+
+def _title_from(product_key: str) -> str:
+    """A placeholder the stub overwrites. Derived from the URL rather than
+    hardcoded so two submissions are visibly different while extracting."""
+    cleaned = product_key.replace("-", " ").replace("_", " ").strip()
+    return (cleaned[:300] or "Untitled deal").title()
+
+
+# --------------------------------------------------------------------------- #
+# Poll and read
+# --------------------------------------------------------------------------- #
+
+
+@router.get("/saved")
+def list_saved(
+    context: SessionContext,
+    db: Annotated[Session, Depends(get_session)],
+    limit: int = 20,
+):
+    """Deals the caller saved, newest save first (§6.3).
+
+    Declared before `/{deal_id}` — FastAPI matches in order, and `saved` would
+    otherwise be parsed as a deal id.
+    """
+    _, user = context
+    if user is None:
+        return {"deals": [], "next_cursor": None}
+
+    rows = db.execute(
+        sa.select(Deal, Merchant)
+        .join(Merchant, Merchant.id == Deal.merchant_id)
+        .join(UserDealState, UserDealState.deal_id == Deal.deal_id)
+        .where(
+            UserDealState.user_id == user.id,
+            UserDealState.saved.is_(True),
+            Deal.status == "published",
         )
-    # simulate extracting → needs_review after first poll
-    if d["status"] == "extracting":
-        d["status"] = "needs_review"
+        .order_by(UserDealState.updated_at.desc())
+        .limit(min(limit, 50))
+    ).all()
+
+    # Feed-shaped, so the saved tab reuses the deal card unchanged.
+    from features.feed.backend.service import to_feed_deal
+
     return {
-        "deal": {
-            "deal_id": d["deal_id"],
-            "title": d["title"],
-            "merchant": {"id": d["merchant_id"], "name": d["merchant_id"].title()},
-            "price": {
-                "current": d["price_current"],
-                "list": d["price_list"],
-                "currency": d["price_currency"],
-            },
-            "category": d["category"],
-            "canonical_url": d["canonical_url"],
-            "fingerprint": d["fingerprint"],
-            "status": d["status"],
-            "updated_at": d["updated_at"],
-        },
-        "field_confidence": d["field_confidence"],
-        "evidence": d["evidence"],
-        "overall_confidence": d["overall_confidence"],
-        "editable_fields": ["title", "price.current", "price.list", "category"],
-        "critical_fields": ["merchant.id", "price.current", "price.currency"],
+        "deals": [
+            to_feed_deal(deal, merchant, state=None).model_dump(mode="json")
+            for deal, merchant in rows
+        ],
+        "next_cursor": None,
     }
+
+
+@router.get("")
+def list_deals(db: Annotated[Session, Depends(get_session)], limit: int = 20):
+    rows = db.execute(
+        sa.select(Deal, Merchant)
+        .join(Merchant, Merchant.id == Deal.merchant_id)
+        .order_by(Deal.created_at.desc())
+        .limit(min(limit, 50))
+    ).all()
+    return {
+        "deals": [_deal_payload(deal, merchant) for deal, merchant in rows],
+        "next_cursor": None,
+    }
+
+
+@router.get("/{deal_id}")
+def get_deal(deal_id: uuid.UUID, db: Annotated[Session, Depends(get_session)]):
+    deal, merchant = _load(db, deal_id)
+
+    # The stub stands in for an async extractor: the first poll is where the
+    # work "finishes".
+    if deal.status == "extracting":
+        _apply_extraction(db, deal)
+
+    return {
+        "deal": _deal_payload(deal, merchant),
+        "field_confidence": deal.field_confidence or {},
+        "evidence": deal.evidence or {},
+        "overall_confidence": deal.overall_confidence,
+        "editable_fields": EDITABLE_FIELDS,
+        "critical_fields": CRITICAL_FIELDS,
+    }
+
+
+def _apply_extraction(db: Session, deal: Deal) -> None:
+    stub = run_extraction_stub(str(deal.deal_id))
+    run = ExtractionRun(
+        deal_id=deal.deal_id,
+        attempt_no=min(deal.retry_count + 1, 4),
+        model=EXTRACTION_MODEL,
+        model_version=EXTRACTION_MODEL_VERSION,
+        field_confidence=stub["field_confidence"],
+        evidence=stub["evidence"],
+        overall_confidence=stub["overall"],
+    )
+    db.add(run)
+    db.flush()
+
+    deal.title = 'LG C4 65" OLED evo 4K TV (OLED65C4PUA)'
+    deal.price_current = Decimal("1197.99")
+    deal.price_list = Decimal("2699.99")
+    deal.category_slug = "electronics.tv"
+    deal.brand_slug = "lg"
+    deal.attributes = ["oled", "65-inch", "4k"]
+    deal.availability = "in_stock"
+    deal.extraction_run_id = run.run_id
+    deal.extracted_at = _now()
+    deal.field_confidence = stub["field_confidence"]
+    deal.evidence = stub["evidence"]
+    deal.overall_confidence = stub["overall"]
+    deal.status = "needs_review"
+    deal.updated_at = _now()
+    _refresh_fingerprint(deal)
+
+
+# --------------------------------------------------------------------------- #
+# Correct — the research output
+# --------------------------------------------------------------------------- #
 
 
 @router.patch("/{deal_id}")
 def patch_deal(
-    deal_id: str,
+    deal_id: uuid.UUID,
     body: dict,
+    context: SessionContext,
+    db: Annotated[Session, Depends(get_session)],
+    csrf_token: CsrfHeader = None,
     if_unmodified_since: str | None = Header(default=None, alias="If-Unmodified-Since"),
 ):
-    d = _DEALS.get(deal_id)
-    if not d:
-        raise HTTPException(
-            status_code=404,
-            detail={"error": {"code": "NOT_FOUND", "message": "Deal not found"}},
+    """Apply the reviewer's corrections and log every one of them.
+
+    Each changed field becomes an append-only `correction_events` row carrying
+    the model's confidence in the value it got wrong — which is the labelled
+    pair the extraction benchmark is built from. A correction that is applied
+    but not logged is the one failure mode that silently destroys the dataset,
+    so the log write is not conditional on anything.
+    """
+    session_row, user = context
+    check_csrf(session_row, csrf_token)
+
+    deal, _merchant = _load(db, deal_id)
+
+    # Optimistic concurrency (§6.3): two reviewers on the same deal must not
+    # silently overwrite each other.
+    #
+    # Resolution caveat, inherent to the header the spec chose: `updated_at` goes
+    # out as RFC3339 whole seconds (§6.0), so two writes inside the same second
+    # carry the same token and the later one is not caught. Human review is
+    # seconds apart and this catches it; a script racing itself is not caught.
+    # Closing that gap needs a real ETag over the row, which is a contract
+    # change rather than a fix here.
+    if if_unmodified_since and if_unmodified_since != rfc3339(deal.updated_at):
+        raise _fail("STALE_WRITE", "Deal modified since If-Unmodified-Since", 409)
+
+    corrections = _collect_corrections(deal, body)
+    for field_path, before, after in corrections:
+        _apply_correction(deal, field_path, after)
+        db.add(
+            CorrectionEvent(
+                deal_id=deal.deal_id,
+                run_id=deal.extraction_run_id,
+                user_id=user.id if user else None,
+                field_path=field_path,
+                value_before=before,
+                value_after=after,
+                model_confidence=(deal.field_confidence or {}).get(field_path),
+                # Snapshotted: the deal may be re-sourced later, and the export
+                # needs to know what it was when the human corrected it.
+                source_type=deal.source_type,
+                model=deal.extraction_model,
+                model_version=deal.extraction_model_version,
+            )
         )
-    if if_unmodified_since and if_unmodified_since != d["updated_at"]:
-        raise HTTPException(
-            status_code=409,
-            detail={
-                "error": {
-                    "code": "STALE_WRITE",
-                    "message": "Deal modified since If-Unmodified-Since",
-                }
-            },
-        )
-    # apply patch (simplified)
-    if "title" in body:
-        d["title"] = body["title"]
-    if "price" in body:
-        d["price_current"] = body["price"].get("current", d["price_current"])
-    d["updated_at"] = datetime.now(timezone.utc).isoformat()
-    d["fingerprint"] = fingerprint_for(
-        d["canonical_url"], d["title"], d["price_current"], d["merchant_id"]
-    )
+
+    if corrections:
+        changed = sorted({path for path, _, _ in corrections})
+        deal.corrected_fields = sorted(set(deal.corrected_fields or []) | set(changed))
+        deal.updated_at = _now()
+        _refresh_fingerprint(deal)
+        db.flush()
+
     return {
-        "deal_id": deal_id,
-        "status": d["status"],
-        "updated_at": d["updated_at"],
-        "corrections_logged": 1,
+        "deal_id": str(deal.deal_id),
+        "status": deal.status,
+        "updated_at": rfc3339(deal.updated_at),
+        "corrections_logged": len(corrections),
     }
 
 
+def _collect_corrections(deal: Deal, body: dict) -> list[tuple[str, Any, Any]]:
+    """Diff the payload against the row. Only genuine changes are logged — a
+    reviewer who reads a field and leaves it alone has not corrected anything,
+    and counting that as a label would poison the dataset with noise."""
+    proposed: list[tuple[str, Any, Any]] = []
+
+    if "title" in body:
+        proposed.append(("title", deal.title, str(body["title"])[:300]))
+    if "category" in body:
+        proposed.append(("category", deal.category_slug, str(body["category"])))
+    price = body.get("price") or {}
+    if "current" in price:
+        proposed.append(("price.current", _money(deal.price_current), _money(price["current"])))
+    if "list" in price:
+        proposed.append(("price.list", _money(deal.price_list), _money(price["list"])))
+
+    changed = [(path, before, after) for path, before, after in proposed if before != after]
+
+    for path, _, after in changed:
+        if path == "category" and after not in CATEGORY_SLUGS:
+            raise _fail("VALIDATION_FAILED", f"Unknown category slug: {after}", 422)
+        if path.startswith("price.") and after is not None and _to_decimal(after) is None:
+            raise _fail("VALIDATION_FAILED", f"{path} is not a decimal", 422)
+    return changed
+
+
+def _apply_correction(deal: Deal, field_path: str, after: Any) -> None:
+    if field_path == "title":
+        deal.title = after
+    elif field_path == "category":
+        deal.category_slug = after
+    elif field_path == "price.current":
+        deal.price_current = _to_decimal(after) or Decimal("0.00")
+    elif field_path == "price.list":
+        deal.price_list = _to_decimal(after)
+
+
+# --------------------------------------------------------------------------- #
+# Publish, retry, reject
+# --------------------------------------------------------------------------- #
+
+
 @router.post("/{deal_id}/publish")
-def publish_deal(deal_id: str, body: dict):
-    d = _DEALS.get(deal_id)
-    if not d:
-        raise HTTPException(
-            status_code=404,
-            detail={"error": {"code": "NOT_FOUND", "message": "Deal not found"}},
-        )
-    confirmed = body.get("confirmed", {})
+def publish_deal(
+    deal_id: uuid.UUID,
+    body: dict,
+    context: SessionContext,
+    db: Annotated[Session, Depends(get_session)],
+    csrf_token: CsrfHeader = None,
+):
+    session_row, user = context
+    check_csrf(session_row, csrf_token)
+
+    deal, _merchant = _load(db, deal_id)
+    if deal.status == "published":
+        raise _fail("ALREADY_PUBLISHED", "Deal is already published", 409)
+
+    confirmed = body.get("confirmed") or {}
     if (
-        confirmed.get("merchant_id") != d["merchant_id"]
-        or confirmed.get("price_current") != d["price_current"]
-        or confirmed.get("currency") != d["price_currency"]
+        confirmed.get("merchant_id") != deal.merchant_id
+        or confirmed.get("price_current") != _money(deal.price_current)
+        or confirmed.get("currency") != deal.price_currency
     ):
-        raise HTTPException(
-            status_code=422,
-            detail={
-                "error": {
-                    "code": "CRITICAL_NOT_CONFIRMED",
-                    "message": "Confirmed merchant/price/currency must match",
-                }
-            },
+        raise _fail(
+            "CRITICAL_NOT_CONFIRMED",
+            "Confirmed merchant/price/currency must match",
+            422,
         )
-    d["status"] = "published"
-    d["published_at"] = datetime.now(timezone.utc).isoformat()
-    return {"deal_id": deal_id, "status": "published"}
+
+    now = _now()
+    deal.status = "published"
+    deal.published_at = now
+    deal.updated_at = now
+    deal.confirmed_critical = True
+    deal.reviewed_by = user.id if user else None
+    deal.reviewed_at = now
+    db.flush()
+
+    # §6.6: alerts are new_deals_only, so publish is the moment they can fire.
+    from features.alerts.backend.matching import match_new_deal
+
+    matched = match_new_deal(db, deal)
+    return {"deal_id": str(deal.deal_id), "status": "published", "alerts_matched": matched}
 
 
 @router.post("/{deal_id}/retry")
-def retry_deal(deal_id: str):
-    d = _DEALS.get(deal_id)
-    if not d:
-        raise HTTPException(
-            status_code=404,
-            detail={"error": {"code": "NOT_FOUND", "message": "Deal not found"}},
-        )
-    if d.get("retry_count", 0) >= 3:
-        raise HTTPException(
-            status_code=429,
-            detail={
-                "error": {"code": "RETRY_LIMIT_EXCEEDED", "message": "Max 3 retries"}
-            },
-        )
-    d["retry_count"] = d.get("retry_count", 0) + 1
-    d["status"] = "extracting"
+def retry_deal(deal_id: uuid.UUID, db: Annotated[Session, Depends(get_session)]):
+    deal, _ = _load(db, deal_id)
+    if deal.retry_count >= MAX_RETRIES:
+        raise _fail("RETRY_LIMIT_EXCEEDED", f"Max {MAX_RETRIES} retries", 429)
+    deal.retry_count += 1
+    deal.status = "extracting"
+    deal.updated_at = _now()
     return {
-        "deal_id": deal_id,
+        "deal_id": str(deal.deal_id),
         "status": "extracting",
-        "poll_url": f"/v1/deals/{deal_id}",
+        "poll_url": f"/v1/deals/{deal.deal_id}",
         "poll_after_ms": 1500,
     }
 
 
 @router.post("/{deal_id}/reject")
-def reject_deal(deal_id: str):
-    d = _DEALS.get(deal_id)
-    if not d:
-        raise HTTPException(
-            status_code=404,
-            detail={"error": {"code": "NOT_FOUND", "message": "Deal not found"}},
-        )
-    d["status"] = "rejected"
-    return {"deal_id": deal_id, "status": "rejected"}
+def reject_deal(deal_id: uuid.UUID, db: Annotated[Session, Depends(get_session)]):
+    deal, _ = _load(db, deal_id)
+    deal.status = "rejected"
+    deal.updated_at = _now()
+    return {"deal_id": str(deal.deal_id), "status": "rejected"}
 
 
-@router.get("")
-def list_deals(limit: int = 20):
-    items = list(_DEALS.values())[-limit:]
-    return {"deals": items, "next_cursor": None}
+# --------------------------------------------------------------------------- #
+# Helpers
+# --------------------------------------------------------------------------- #
 
 
-@router.get("/saved")
-def list_saved(limit: int = 20):
-    # for now same as list, viewer_state saved filter is client-side
-    items = [d for d in _DEALS.values() if d.get("status") == "published"][-limit:]
-    return {"deals": items, "next_cursor": None}
+def _load(db: Session, deal_id: uuid.UUID) -> tuple[Deal, Merchant]:
+    row = db.execute(
+        sa.select(Deal, Merchant)
+        .join(Merchant, Merchant.id == Deal.merchant_id)
+        .where(Deal.deal_id == deal_id)
+    ).first()
+    if row is None:
+        raise _fail("NOT_FOUND", "Deal not found", 404)
+    return row[0], row[1]
+
+
+def _deal_payload(deal: Deal, merchant: Merchant) -> dict:
+    return {
+        "deal_id": str(deal.deal_id),
+        "title": deal.title,
+        "merchant": {"id": merchant.id, "name": merchant.name},
+        "price": {
+            "current": _money(deal.price_current),
+            "list": _money(deal.price_list),
+            "currency": deal.price_currency,
+        },
+        "category": deal.category_slug,
+        "canonical_url": deal.canonical_url,
+        "fingerprint": deal.fingerprint,
+        "status": deal.status,
+        "updated_at": rfc3339(deal.updated_at),
+    }
+
+
+def _refresh_fingerprint(deal: Deal) -> None:
+    deal.fingerprint = fingerprint_for(
+        deal.canonical_url, deal.title, _money(deal.price_current) or "0.00", deal.merchant_id
+    )
+
+
+def _money(value: Decimal | str | None) -> str | None:
+    if value is None:
+        return None
+    parsed = _to_decimal(value)
+    return None if parsed is None else f"{parsed:.2f}"
+
+
+def _to_decimal(value: Any) -> Decimal | None:
+    try:
+        return Decimal(str(value))
+    except (InvalidOperation, TypeError, ValueError):
+        return None
+
+
+def _now() -> datetime:
+    return datetime.now(timezone.utc)

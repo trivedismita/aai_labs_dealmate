@@ -164,16 +164,43 @@ def test_cursor_round_trips_and_rejects_garbage():
     assert client.get("/v1/feed?cursor=%%%not-base64%%%").status_code in (200, 422)
 
 
-def test_idempotency_key_is_required_on_submit():
-    assert (
-        client.post(
-            "/v1/deals", json={"url": "https://www.amazon.com/dp/B0"}
-        ).status_code
-        == 422
-    )
+SUBMIT_URL = "https://www.amazon.com/dp/B0"
+
+
+@pytest.fixture
+def no_submitted_deal():
+    """Drop the deal this test submits, before and after.
+
+    Drafts are database rows now, and `canonical_url` is unique — so without
+    this the second run of the suite against the same database gets the correct
+    409 DUPLICATE_DEAL and reads as a regression. A test that only passes on a
+    pristine database is a test that will cry wolf.
+    """
+
+    def drop():
+        try:
+            from sqlalchemy import delete
+
+            from backend.app.db.session import get_sessionmaker
+            from features.deals.backend.models import Deal
+
+            with get_sessionmaker()() as session:
+                session.execute(delete(Deal).where(Deal.canonical_url == SUBMIT_URL))
+                session.commit()
+        except Exception:
+            # No database reachable: nothing was persisted, nothing to clean.
+            pass
+
+    drop()
+    yield
+    drop()
+
+
+def test_idempotency_key_is_required_on_submit(no_submitted_deal):
+    assert client.post("/v1/deals", json={"url": SUBMIT_URL}).status_code == 422
     accepted = client.post(
         "/v1/deals",
-        json={"url": "https://www.amazon.com/dp/B0"},
+        json={"url": SUBMIT_URL},
         headers={"Idempotency-Key": "7f3a1b2c-0000-4000-8000-000000000000"},
     )
     assert accepted.status_code == 202
@@ -409,18 +436,31 @@ def test_unbuilt_endpoints_are_marked_contract_only():
         if method in {"get", "post", "put", "patch", "delete"}
         and "x-dealmate-implementation" not in operation
     ]
-    # 1P hardening: merged main f4c8165 (PR10 auth + PR11 signup + PR14 deals-submit + PR15 hardening) + PR9 dedup c80f91d+b9a2b29
-    # PR9 poll_rss_feed is now implemented (was contract-only at 30d4b65), plus main's many endpoints now implemented
-    # Union of both expectations: main's 15 + our POST /internal/ingest/rss/{feed_id}/poll = 16
+    # Every §6 user-facing operation is now database-backed. What remains a
+    # fixture is the four §6.8 internal ones, and each is a job or an export
+    # with no scheduler behind it yet — see `test_only_the_unbuilt_jobs_remain`.
     assert sorted(unmarked) == [
+        "DELETE /v1/alerts/{alert_id}",
+        "DELETE /v1/users/me",
         "GET /health",
+        "GET /internal/health",
+        "GET /v1/alerts",
+        "GET /v1/alerts/{alert_id}/matches",
         "GET /v1/deals",
         "GET /v1/deals/saved",
         "GET /v1/deals/{deal_id}",
+        "GET /v1/digest/preview",
+        "GET /v1/digest/unsubscribe",
+        "GET /v1/feed",
         "GET /v1/merchants",
         "GET /v1/taxonomy",
+        "GET /v1/users/me",
+        "GET /v1/users/me/taste",
+        "PATCH /v1/alerts/{alert_id}",
         "PATCH /v1/deals/{deal_id}",
         "POST /internal/ingest/rss/{feed_id}/poll",
+        "POST /v1/alerts",
+        "POST /v1/alerts/parse",
         "POST /v1/auth/login",
         "POST /v1/auth/logout",
         "POST /v1/deals",
@@ -428,7 +468,34 @@ def test_unbuilt_endpoints_are_marked_contract_only():
         "POST /v1/deals/{deal_id}/publish",
         "POST /v1/deals/{deal_id}/reject",
         "POST /v1/deals/{deal_id}/retry",
+        "POST /v1/digest/unsubscribe",
+        "POST /v1/events",
         "POST /v1/users",
+        "POST /v1/users/me/taste/recompute",
+        "PUT /v1/users/me/digest",
+        "PUT /v1/users/me/taste",
+    ]
+
+
+def test_only_the_unbuilt_jobs_remain_contract_only():
+    """The marker is the list of things that still return a fixture.
+
+    Keeping it pinned means "is this real yet?" is answered by the spec rather
+    than by reading the handler — and that a handler cannot quietly stay a
+    fixture after its feature ships.
+    """
+    marked = sorted(
+        f"{method.upper()} {path}"
+        for path, operations in SPEC["paths"].items()
+        for method, operation in operations.items()
+        if "x-dealmate-implementation" in operation
+    )
+    assert marked == [
+        # §6.8. All four are background jobs or research exports with no
+        # scheduler behind them; none is reachable from the product UI.
+        "GET /internal/export/corrections",
+        "POST /internal/digest/run",
+        "POST /internal/taste/recompute",
     ]
 
 

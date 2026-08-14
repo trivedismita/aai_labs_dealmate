@@ -91,7 +91,22 @@ paths:
       tags:
       - auth
       summary: Everything the app shell needs on first paint
+      description: 'One request, not three: the shell needs the user, the taste profile and the digest
+        preference before it can render, and fanning out would make first paint wait on the slowest of
+        the three.
+
+
+        `taste_profile` is null before onboarding — a normal state, not an error.'
       operationId: get_me_v1_users_me_get
+      parameters:
+      - name: dealmate_session
+        in: cookie
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Dealmate Session
       responses:
         '200':
           description: Successful Response
@@ -105,7 +120,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
-      x-dealmate-implementation: contract-only
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
     delete:
       tags:
       - auth
@@ -113,6 +133,23 @@ paths:
       description: Cascades across sessions, taste profile, events, alerts and digest state. `correction_events`
         are anonymised rather than deleted.
       operationId: delete_me_v1_users_me_delete
+      parameters:
+      - name: X-CSRF-Token
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: X-Csrf-Token
+      - name: dealmate_session
+        in: cookie
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Dealmate Session
       responses:
         '204':
           description: Successful Response
@@ -128,7 +165,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
-      x-dealmate-implementation: contract-only
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
   /v1/auth/login:
     post:
       tags:
@@ -241,7 +283,6 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
-      x-dealmate-implementation: contract-only
     put:
       tags:
       - profile
@@ -301,14 +342,17 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
-      x-dealmate-implementation: contract-only
   /v1/users/me/taste/recompute:
     post:
       tags:
       - profile
       summary: Force a taste-vector recompute
-      description: The nudge job runs nightly, which gives roughly three cycles before demo. This endpoint
+      description: 'The nudge job runs nightly, which gives roughly three cycles before demo. This endpoint
         makes the behavioural loop demonstrable without waiting for 02:00 UTC.
+
+
+        `vector_updated: false` means there was nothing to recompute — no taste profile yet — not that
+        the recompute failed.'
       operationId: recompute_taste_v1_users_me_taste_recompute_post
       parameters:
       - name: dealmate_session
@@ -344,7 +388,6 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
-      x-dealmate-implementation: contract-only
   /v1/taxonomy:
     get:
       tags:
@@ -416,6 +459,14 @@ paths:
           - type: string
           - type: 'null'
           title: Idempotency-Key
+      - name: dealmate_session
+        in: cookie
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Dealmate Session
       requestBody:
         required: true
         content:
@@ -461,6 +512,46 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
+  /v1/deals/saved:
+    get:
+      tags:
+      - deals
+      summary: List Saved
+      description: 'Deals the caller saved, newest save first (§6.3).
+
+
+        Declared before `/{deal_id}` — FastAPI matches in order, and `saved` would
+
+        otherwise be parsed as a deal id.'
+      operationId: list_saved_v1_deals_saved_get
+      parameters:
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          default: 20
+          title: Limit
+      - name: dealmate_session
+        in: cookie
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Dealmate Session
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
   /v1/deals/{deal_id}:
     get:
       tags:
@@ -473,6 +564,7 @@ paths:
         required: true
         schema:
           type: string
+          format: uuid
           title: Deal Id
       responses:
         '200':
@@ -490,6 +582,18 @@ paths:
       tags:
       - deals
       summary: Patch Deal
+      description: 'Apply the reviewer''s corrections and log every one of them.
+
+
+        Each changed field becomes an append-only `correction_events` row carrying
+
+        the model''s confidence in the value it got wrong — which is the labelled
+
+        pair the extraction benchmark is built from. A correction that is applied
+
+        but not logged is the one failure mode that silently destroys the dataset,
+
+        so the log write is not conditional on anything.'
       operationId: patch_deal_v1_deals__deal_id__patch
       parameters:
       - name: deal_id
@@ -497,7 +601,16 @@ paths:
         required: true
         schema:
           type: string
+          format: uuid
           title: Deal Id
+      - name: X-CSRF-Token
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: X-Csrf-Token
       - name: If-Unmodified-Since
         in: header
         required: false
@@ -506,6 +619,14 @@ paths:
           - type: string
           - type: 'null'
           title: If-Unmodified-Since
+      - name: dealmate_session
+        in: cookie
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Dealmate Session
       requestBody:
         required: true
         content:
@@ -538,7 +659,24 @@ paths:
         required: true
         schema:
           type: string
+          format: uuid
           title: Deal Id
+      - name: X-CSRF-Token
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: X-Csrf-Token
+      - name: dealmate_session
+        in: cookie
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Dealmate Session
       requestBody:
         required: true
         content:
@@ -571,6 +709,7 @@ paths:
         required: true
         schema:
           type: string
+          format: uuid
           title: Deal Id
       responses:
         '200':
@@ -596,33 +735,8 @@ paths:
         required: true
         schema:
           type: string
+          format: uuid
           title: Deal Id
-      responses:
-        '200':
-          description: Successful Response
-          content:
-            application/json:
-              schema: {}
-        '422':
-          description: Validation Error
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/HTTPValidationError'
-  /v1/deals/saved:
-    get:
-      tags:
-      - deals
-      summary: List Saved
-      operationId: list_saved_v1_deals_saved_get
-      parameters:
-      - name: limit
-        in: query
-        required: false
-        schema:
-          type: integer
-          default: 20
-          title: Limit
       responses:
         '200':
           description: Successful Response
@@ -706,7 +820,6 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
-      x-dealmate-implementation: contract-only
   /v1/events:
     post:
       tags:
@@ -720,14 +833,35 @@ paths:
         into the nightly job. Two mechanisms, deliberately.
 
 
+        Partial success is normal: an unknown `deal_id` is reported in `rejected` and never fails the
+        batch, because a client that has already dropped its queue cannot usefully retry.
+
+
         Rate limit: 600 / hour / user.'
       operationId: record_events_v1_events_post
+      parameters:
+      - name: X-CSRF-Token
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: X-Csrf-Token
+      - name: dealmate_session
+        in: cookie
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Dealmate Session
       requestBody:
+        required: true
         content:
           application/json:
             schema:
               $ref: '#/components/schemas/EventsRequest'
-        required: true
       responses:
         '202':
           description: Successful Response
@@ -759,19 +893,18 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
-      x-dealmate-implementation: contract-only
   /v1/alerts/parse:
     post:
       tags:
       - alerts
       summary: Interpret a natural-language alert (creates nothing)
       description: 'Every parsed value is validated against the taxonomy. Unrecognised tokens go to `ambiguities`
-        — the model never invents an enum value, because an invented slug would silently match nothing
+        — the parser never invents an enum value, because an invented slug would silently match nothing
         forever.
 
 
         Rate limit: 30 / hour / user (LLM cost).'
-      operationId: parse_alert_v1_alerts_parse_post
+      operationId: parse_v1_alerts_parse_post
       requestBody:
         content:
           application/json:
@@ -809,29 +942,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
-      x-dealmate-implementation: contract-only
   /v1/alerts:
-    get:
-      tags:
-      - alerts
-      summary: List the caller's alerts
-      description: 'Every alert carries `scope: new_deals_only` so the UI can say plainly that it matches
-        deals posted from now on.'
-      operationId: list_alerts_v1_alerts_get
-      responses:
-        '200':
-          description: Successful Response
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/AlertListResponse'
-        '401':
-          description: Not authenticated
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
-      x-dealmate-implementation: contract-only
     post:
       tags:
       - alerts
@@ -839,12 +950,29 @@ paths:
       description: The server re-validates `parsed` rather than trusting the client — the chips are editable,
         so the payload is user input. Max 20 active alerts per user.
       operationId: create_alert_v1_alerts_post
+      parameters:
+      - name: X-CSRF-Token
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: X-Csrf-Token
+      - name: dealmate_session
+        in: cookie
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Dealmate Session
       requestBody:
+        required: true
         content:
           application/json:
             schema:
               $ref: '#/components/schemas/CreateAlertRequest'
-        required: true
       responses:
         '201':
           description: Successful Response
@@ -870,7 +998,41 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
-      x-dealmate-implementation: contract-only
+    get:
+      tags:
+      - alerts
+      summary: List the caller's alerts
+      description: 'Every alert carries `scope: new_deals_only` so the UI can say plainly that it matches
+        deals posted from now on.'
+      operationId: list_alerts_v1_alerts_get
+      parameters:
+      - name: dealmate_session
+        in: cookie
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Dealmate Session
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AlertListResponse'
+        '401':
+          description: Not authenticated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
   /v1/alerts/{alert_id}:
     patch:
       tags:
@@ -885,6 +1047,22 @@ paths:
           type: string
           format: uuid
           title: Alert Id
+      - name: X-CSRF-Token
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: X-Csrf-Token
+      - name: dealmate_session
+        in: cookie
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Dealmate Session
       requestBody:
         required: true
         content:
@@ -922,7 +1100,6 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
-      x-dealmate-implementation: contract-only
     delete:
       tags:
       - alerts
@@ -936,6 +1113,22 @@ paths:
           type: string
           format: uuid
           title: Alert Id
+      - name: X-CSRF-Token
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: X-Csrf-Token
+      - name: dealmate_session
+        in: cookie
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Dealmate Session
       responses:
         '204':
           description: Successful Response
@@ -963,7 +1156,6 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
-      x-dealmate-implementation: contract-only
   /v1/alerts/{alert_id}/matches:
     get:
       tags:
@@ -1001,6 +1193,14 @@ paths:
           default: 20
           title: Limit
         description: Page size. Max 50.
+      - name: dealmate_session
+        in: cookie
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Dealmate Session
       responses:
         '200':
           description: Successful Response
@@ -1032,7 +1232,6 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
-      x-dealmate-implementation: contract-only
   /v1/users/me/digest:
     put:
       tags:
@@ -1041,12 +1240,29 @@ paths:
       description: 'The timezone must be an IANA name, not an offset: the digest sends at 09:00 Monday
         *local* time, and an offset cannot survive daylight saving. Anything else is 422 `INVALID_TIMEZONE`.'
       operationId: update_digest_pref_v1_users_me_digest_put
+      parameters:
+      - name: X-CSRF-Token
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: X-Csrf-Token
+      - name: dealmate_session
+        in: cookie
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Dealmate Session
       requestBody:
+        required: true
         content:
           application/json:
             schema:
               $ref: '#/components/schemas/UpdateDigestPrefRequest'
-        required: true
       responses:
         '200':
           description: Successful Response
@@ -1072,7 +1288,6 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
-      x-dealmate-implementation: contract-only
   /v1/digest/preview:
     get:
       tags:
@@ -1081,6 +1296,15 @@ paths:
       description: '`would_send: false` with a reason is a normal answer — a digest with fewer than 3
         deals is skipped entirely rather than sent empty.'
       operationId: preview_digest_v1_digest_preview_get
+      parameters:
+      - name: dealmate_session
+        in: cookie
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Dealmate Session
       responses:
         '200':
           description: Successful Response
@@ -1094,7 +1318,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
-      x-dealmate-implementation: contract-only
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
   /v1/digest/unsubscribe:
     get:
       tags:
@@ -1125,7 +1354,6 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
-      x-dealmate-implementation: contract-only
     post:
       tags:
       - digest
@@ -1159,7 +1387,6 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
-      x-dealmate-implementation: contract-only
   /internal/export/corrections:
     get:
       tags:
@@ -1444,6 +1671,12 @@ paths:
       tags:
       - internal
       summary: Dependency health (§6.8)
+      description: 'Reports what each dependency actually is, not what it should be.
+
+
+        A health endpoint that answers `db: "unknown"` because nobody wired the
+
+        check is worse than no health endpoint — it looks answered.'
       operationId: internal_health_internal_health_get
       responses:
         '200':
@@ -1452,7 +1685,6 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/InternalHealthResponse'
-      x-dealmate-implementation: contract-only
 components:
   schemas:
     Alert:

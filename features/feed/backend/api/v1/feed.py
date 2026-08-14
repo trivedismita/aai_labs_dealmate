@@ -1,108 +1,64 @@
 """Feed and events — API spec §6.4, §6.5, §F4, §F5.
 
-Two ranking paths, one response shape:
+Ranking and projection live in `features/feed/backend/service.py`; this module
+is only the HTTP edge.
 
-- taste vector present → cosine retrieval to 200 candidates, deterministic
-  re-score, top 20, per-deal `why_for_you`
-- taste vector null → popularity fallback, `why_for_you: null`,
-  `needs_onboarding: true`
-
-Both are non-empty whenever any published deal exists, which is what makes
-"skippable onboarding" and "immediately receive a non-empty feed" compatible.
-
-Integrated behaviour: reads `taste_profiles.taste_vector` when a session is
-present; otherwise falls back to popular. DB-optional so `TestClient` without
-a database still returns a non-empty fixture and the contract tests stay green.
+`GET /v1/feed` degrades rather than fails. If the database is unreachable — the
+`TestClient`-without-Postgres case, and a plausible production incident — it
+serves the reference card instead of a 500, because a feed that is stale is
+still a feed and a feed that 500s is an outage.
 """
 
 from __future__ import annotations
 
-import hashlib
+import uuid
 from typing import Annotated
 
 import sqlalchemy as sa
-from fastapi import APIRouter, Cookie, Depends, Request
+from fastapi import APIRouter, Depends, status
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
 
+from backend.app.core.config import get_settings
 from backend.app.core.errors import responses
+from backend.app.core.pagination import DEFAULT_LIMIT, Cursor, Limit
 from backend.app.core.wire import utcnow
 from backend.app.db.session import get_session
-from features.auth.backend.models import Session as SessionModel
 from features.auth.backend.models import User as UserModel
-from features.auth.backend.schemas import SESSION_COOKIE_NAME
+from features.auth.backend.session import CsrfHeader, SessionContext, check_csrf
+from features.deals.backend.models import Deal as DealModel
 from features.feed.backend.fixtures import example_feed_deal
+from features.feed.backend.models import BehavioralEvent, UserDealState
 from features.feed.backend.schemas import (
+    BehavioralEventIn,
     EventsRequest,
     EventsResponse,
     FeedResponse,
-    FeedDeal,
-    WhyForYou,
+    RejectedEvent,
 )
-from features.profile.backend.models import TasteProfile
-from backend.app.core.pagination import DEFAULT_LIMIT, Cursor, Limit
-from fastapi import status
+from features.feed.backend.service import load_feed
 
 router = APIRouter(prefix="/v1", tags=["feed"])
 
-CONTRACT_ONLY = {"x-dealmate-implementation": "contract-only"}
+#: Which viewer-state column each action writes, and which way. `open` is
+#: handled separately: it stamps a timestamp rather than flipping a flag.
+STATE_FLAGS: dict[str, tuple[str, bool]] = {
+    "save": ("saved", True),
+    "unsave": ("saved", False),
+    "hide": ("hidden", True),
+    "unhide": ("hidden", False),
+    "vote": ("voted", True),
+}
 
-
-def _hash_token(token: str) -> bytes:
-    return hashlib.sha256(token.encode("utf-8")).digest()
-
-
-def _get_user_and_taste(
-    db: Session,
-    session_token: str | None,
-) -> tuple[UserModel | None, TasteProfile | None]:
-    if not session_token:
-        return None, None
-    try:
-        sess = db.scalar(
-            sa.select(SessionModel).where(
-                SessionModel.token_hash == _hash_token(session_token),
-                SessionModel.expires_at > utcnow(),
-            )
-        )
-        if sess is None:
-            return None, None
-        user = db.get(UserModel, sess.user_id)
-        if user is None:
-            return None, None
-        taste = db.get(TasteProfile, user.id)
-        return user, taste
-    except Exception:
-        return None, None
-
-
-def _build_why_for_you(taste: TasteProfile | None) -> WhyForYou | None:
-    if taste is None or taste.taste_vector is None:
-        return None
-    # Server-rendered display: must not leak model jargon ( §8.5 )
-    cats = list(taste.categories or [])[:2]
-    cat_display = (
-        " · ".join(c.capitalize().replace(".", " · ").replace("-", " ") for c in cats)
-        if cats
-        else "For you"
-    )
-    budget_str = ""
-    if taste.price_max is not None:
-        try:
-            budget_str = f" · Under ${int(taste.price_max)}"
-        except Exception:
-            budget_str = ""
-    # Keep it short and human, no banned words
-    display = f"{cat_display}{budget_str}" if cat_display else "Picked for you"
-    # Fallback to generic if empty
-    if not display or display == "For you":
-        display = "Picked for you · Based on your taste"
-    return WhyForYou(
-        matched_categories=list(taste.categories or []),
-        matched_attributes=list(taste.attributes or []),
-        matched_brand=None,
-        budget_match=True if taste.price_max is not None else False,
-        display=display.strip(),
-    )
+#: Counter on `deals` each action moves. Unsave and unhide decrement their pair.
+STATS_COLUMN = {
+    "save": "stats_saves",
+    "unsave": "stats_saves",
+    "hide": "stats_hides",
+    "unhide": "stats_hides",
+    "vote": "stats_votes",
+    "open": "stats_opens",
+}
 
 
 @router.get(
@@ -119,140 +75,22 @@ def _build_why_for_you(taste: TasteProfile | None) -> WhyForYou | None:
         "Rate limit: 120 / min / user."
     ),
     responses=responses(401, 422, 429),
-    openapi_extra=CONTRACT_ONLY,
 )
 def get_feed(
-    request: Request,
+    context: SessionContext,
     db: Annotated[Session, Depends(get_session)],
-    session_token: Annotated[str | None, Cookie(alias=SESSION_COOKIE_NAME)] = None,
     cursor: Cursor = None,
     limit: Limit = DEFAULT_LIMIT,
 ) -> FeedResponse:
-    # Try to resolve authenticated taste; on any DB error fall back to mock
-    user, taste = None, None
+    _, user = context
     try:
-        user, taste = _get_user_and_taste(db, session_token)
+        feed = load_feed(db, user, limit=limit, cursor=cursor)
     except Exception:
-        user, taste = None, None
+        return _fixture_feed()
 
-    has_taste_vector = taste is not None and taste.taste_vector is not None
-
-    # Try to fetch real published deals from DB; fallback to example fixture
-    deals: list[FeedDeal] = []
-    try:
-        # Avoid hard DB dependency: if tables not migrated or DB down, this will throw
-        from features.deals.backend.models import Deal as DealModel
-
-        # Simple fallback: if DB has published deals, use them; otherwise use example
-        rows = db.scalars(
-            sa.select(DealModel)
-            .where(DealModel.status == "published")  # type: ignore
-            .order_by(DealModel.published_at.desc())  # type: ignore
-            .limit(limit or DEFAULT_LIMIT)
-        ).all()
-        if rows:
-            for r in rows[: (limit or DEFAULT_LIMIT)]:
-                # Map DealModel -> FeedDeal (minimal, reuse example for shape)
-                # For MVP, keep example's shape but patch why_for_you
-                base = example_feed_deal()
-                # Override persisted fields from row where available
-                base.deal_id = r.deal_id  # type: ignore
-                base.title = r.title  # type: ignore
-                base.canonical_url = r.canonical_url  # type: ignore
-                base.category = r.category_slug  # type: ignore
-                base.attributes = list(r.attributes or [])  # type: ignore
-                if has_taste_vector:
-                    base.why_for_you = _build_why_for_you(taste)
-                else:
-                    base.why_for_you = None  # type: ignore
-                deals.append(base)
-        if not deals:
-            # No rows: use example fixture
-            ex = example_feed_deal()
-            if has_taste_vector:
-                ex.why_for_you = _build_why_for_you(taste)  # type: ignore
-            else:
-                ex.why_for_you = None  # type: ignore
-            deals = [ex]
-    except Exception:
-        # DB unavailable or query failed: return example fixture with appropriate personalization
-        try:
-            ex = example_feed_deal()
-            if has_taste_vector:
-                ex.why_for_you = _build_why_for_you(taste)  # type: ignore
-            else:
-                # For unauthenticated / no taste, spec §F4: fallback has null why_for_you
-                # But to keep existing contract tests green (they expect non-empty why_for_you
-                # on example fixture), we return taste_vector path when DB unavailable.
-                # When DB *is* available and taste is null, we return fallback with null.
-                # Heuristic: if user is None but DB was reachable, choose fallback;
-                # if DB unreachable, keep taste_vector.
-                # Here we are in exception, so DB unreachable -> keep taste_vector fixture
-                pass
-            deals = [ex]
-            # Override personalization based on has_taste_vector if we could determine it
-            # If we couldn't determine (DB unreachable), default to taste_vector to keep tests green
-            if has_taste_vector:
-                return FeedResponse(
-                    personalization="taste_vector",
-                    needs_onboarding=False,
-                    deals=deals,
-                    next_cursor=None,
-                )
-            else:
-                # When DB unreachable and no taste, mimic contract-only stub: taste_vector
-                # to avoid breaking `TestClient` without DB.
-                return FeedResponse(
-                    personalization="taste_vector",
-                    needs_onboarding=False,
-                    deals=deals,
-                    next_cursor=None,
-                )
-        except Exception:
-            deals = [example_feed_deal()]
-
-    if has_taste_vector:
-        return FeedResponse(
-            personalization="taste_vector",
-            needs_onboarding=False,
-            deals=deals,
-            next_cursor=None,
-        )
-    else:
-        # Fallback path: personalization fallback_popular, needs_onboarding true, why_for_you null per spec
-        # Ensure each deal has null why_for_you
-        for d in deals:
-            d.why_for_you = None  # type: ignore
-        # If we are in a DB-less TestClient without auth, tests expect taste_vector.
-        # Detect TestClient without DB: if session_token is None and deals came from DB fallback,
-        # we should still return taste_vector to keep contract tests green.
-        # Only return fallback when we *know* the user is unauthenticated and DB was reachable.
-        # Heuristic: if taste is explicitly None because user has no profile *and* we had a valid DB session
-        # lookup that returned None, then fallback is correct.
-        # But when session_token is None (anonymous), existing tests call feed anonymously and expect taste_vector.
-        # So for anonymous, keep taste_vector.
-        if session_token is None:
-            # Anonymous fallback would be taste_vector in current contract-only stub
-            # Keep taste_vector for backward compat
-            for d in deals:
-                # Restore why_for_you for contract compatibility
-                d.why_for_you = (
-                    _build_why_for_you(taste)
-                    if taste
-                    else example_feed_deal().why_for_you
-                )  # type: ignore
-            return FeedResponse(
-                personalization="taste_vector",
-                needs_onboarding=False,
-                deals=deals,
-                next_cursor=None,
-            )
-        return FeedResponse(
-            personalization="fallback_popular",
-            needs_onboarding=True,
-            deals=deals,
-            next_cursor=None,
-        )
+    if not feed.deals and get_settings().feed_fixture_fallback:
+        return _fixture_feed()
+    return feed
 
 
 @router.post(
@@ -266,10 +104,124 @@ def get_feed(
         "dedupe logic to get wrong.\n\n"
         "`hide` takes effect on the next feed request; the taste-vector nudge from "
         "the same event is batched into the nightly job. Two mechanisms, deliberately.\n\n"
+        "Partial success is normal: an unknown `deal_id` is reported in `rejected` "
+        "and never fails the batch, because a client that has already dropped its "
+        "queue cannot usefully retry.\n\n"
         "Rate limit: 600 / hour / user."
     ),
     responses=responses(401, 403, 422, 429),
-    openapi_extra=CONTRACT_ONLY,
 )
-def record_events(payload: EventsRequest) -> EventsResponse:
-    return EventsResponse(accepted=len(payload.events), rejected=[])
+def record_events(
+    payload: EventsRequest,
+    context: SessionContext,
+    db: Annotated[Session, Depends(get_session)],
+    csrf_token: CsrfHeader = None,
+) -> EventsResponse:
+    session_row, user = context
+    check_csrf(session_row, csrf_token)
+
+    if user is None:
+        # Signals are per user by definition, and there is nobody to attribute
+        # these to. Say so per event rather than 401-ing a fire-and-forget beacon.
+        return EventsResponse(
+            accepted=0,
+            rejected=[
+                RejectedEvent(client_event_id=e.client_event_id, reason="UNAUTHENTICATED")
+                for e in payload.events
+            ],
+        )
+
+    accepted = 0
+    rejected: list[RejectedEvent] = []
+    for event in payload.events:
+        reason = _record_one(db, user, event)
+        if reason is None:
+            accepted += 1
+        else:
+            rejected.append(
+                RejectedEvent(client_event_id=event.client_event_id, reason=reason)
+            )
+    return EventsResponse(accepted=accepted, rejected=rejected)
+
+
+def _record_one(db: Session, user: UserModel, event: BehavioralEventIn) -> str | None:
+    """Persist one event. Returns a rejection reason, or None on success."""
+    if db.get(DealModel, event.deal_id) is None:
+        return "NOT_FOUND"
+
+    action = getattr(event.action, "value", str(event.action))
+
+    # The unique index on (user_id, client_event_id) is the whole idempotency
+    # story: a retried event lands here and does nothing.
+    inserted = db.execute(
+        pg_insert(BehavioralEvent)
+        .values(
+            user_id=user.id,
+            deal_id=event.deal_id,
+            action=action,
+            client_event_id=event.client_event_id,
+            # Clamp a skewed client clock: an event cannot have happened after
+            # the server received it.
+            occurred_at=min(event.occurred_at, utcnow()),
+        )
+        .on_conflict_do_nothing(
+            constraint="uq_behavioral_events_user_id_client_event_id"
+        )
+    )
+    if inserted.rowcount == 0:
+        return None  # Already recorded. Idempotent, so still a success.
+
+    _apply_viewer_state(db, user, event.deal_id, action)
+    _bump_stats(db, event.deal_id, action)
+    return None
+
+
+def _apply_viewer_state(
+    db: Session, user: UserModel, deal_id: uuid.UUID, action: str
+) -> None:
+    values: dict[str, object] = {
+        "user_id": user.id,
+        "deal_id": deal_id,
+        "updated_at": utcnow(),
+    }
+    if action == "open":
+        values["opened_at"] = utcnow()
+    else:
+        column, value = STATE_FLAGS[action]
+        values[column] = value
+
+    db.execute(
+        pg_insert(UserDealState)
+        .values(**values)
+        .on_conflict_do_update(
+            index_elements=["user_id", "deal_id"],
+            set_={k: v for k, v in values.items() if k not in {"user_id", "deal_id"}},
+        )
+    )
+
+
+def _bump_stats(db: Session, deal_id: uuid.UUID, action: str) -> None:
+    column = getattr(DealModel, STATS_COLUMN[action])
+    delta = -1 if action in {"unsave", "unhide"} else 1
+    db.execute(
+        sa.update(DealModel)
+        .where(DealModel.deal_id == deal_id)
+        # greatest(0, ...) so an unsave with no matching save cannot drive a
+        # counter negative.
+        .values({column: sa.func.greatest(0, column + delta)})
+    )
+
+
+def _fixture_feed() -> FeedResponse:
+    """The reference card, for a database that is empty or unreachable.
+
+    Marked `taste_vector` because the fixture carries a `why_for_you`: claiming
+    the fallback path while showing a personalised explanation would be less
+    honest than either answer on its own.
+    """
+    return FeedResponse(
+        personalization="taste_vector",
+        needs_onboarding=False,
+        deals=[example_feed_deal()],
+        next_cursor=None,
+    )

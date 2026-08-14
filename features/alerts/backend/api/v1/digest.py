@@ -9,17 +9,29 @@ never clicked. The landing page carries a one-click button that issues the POST
 Neither unsubscribe route requires a session: someone who has lost access to
 their account must still be able to stop the email.
 
-Status: contract-complete, behaviour pending (Week 3).
+The preference is durable; the *send* is not built. `POST /internal/digest/run`
+is still a fixture and no scheduler runs, so `next_send_at` stays null rather
+than advertising a delivery slot nothing would honour, and `would_send` is
+computed from real deals so the preview cannot claim more than the job could do.
 """
 
 from __future__ import annotations
 
+import hmac
+import secrets
+from datetime import timedelta
 from typing import Annotated
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from fastapi import APIRouter, Query
+import sqlalchemy as sa
+from fastapi import APIRouter, Depends, Query
 from fastapi.responses import HTMLResponse
+from sqlalchemy.orm import Session
 
-from backend.app.core.errors import responses
+from backend.app.core.errors import APIError, ErrorCode, responses
+from backend.app.core.wire import utcnow
+from backend.app.db.session import get_session
+from features.alerts.backend.models import DigestPref as DigestPrefModel
 from features.alerts.backend.schemas import (
     DigestPref,
     DigestPrefResponse,
@@ -28,10 +40,24 @@ from features.alerts.backend.schemas import (
     UnsubscribeResponse,
     UpdateDigestPrefRequest,
 )
+from features.auth.backend.session import (
+    CsrfHeader,
+    CurrentUser,
+    SessionContext,
+    check_csrf,
+)
+from features.deals.backend.models import Deal, Merchant
+from features.feed.backend.service import to_feed_deal
+from features.profile.backend.models import TasteProfile
 
 router = APIRouter(tags=["digest"])
 
 CONTRACT_ONLY = {"x-dealmate-implementation": "contract-only"}
+
+#: §F7. A digest with fewer than this many deals is skipped rather than sent —
+#: an almost-empty weekly email trains people to ignore the next one.
+MIN_DEALS_PER_DIGEST = 3
+DIGEST_WINDOW_DAYS = 7
 
 
 @router.put(
@@ -44,17 +70,40 @@ CONTRACT_ONLY = {"x-dealmate-implementation": "contract-only"}
         "Anything else is 422 `INVALID_TIMEZONE`."
     ),
     responses=responses(401, 403, 422),
-    openapi_extra=CONTRACT_ONLY,
 )
-def update_digest_pref(payload: UpdateDigestPrefRequest) -> DigestPrefResponse:
-    return DigestPrefResponse(
-        digest_pref=DigestPref(
-            opted_in=payload.opted_in,
-            timezone=payload.timezone,
-            last_sent_at=None,
-            next_send_at=None,
+def update_digest_pref(
+    payload: UpdateDigestPrefRequest,
+    user: CurrentUser,
+    context: SessionContext,
+    db: Annotated[Session, Depends(get_session)],
+    csrf_token: CsrfHeader = None,
+) -> DigestPrefResponse:
+    check_csrf(context[0], csrf_token)
+
+    try:
+        ZoneInfo(payload.timezone)
+    except (ZoneInfoNotFoundError, ValueError, KeyError) as exc:
+        raise APIError(
+            ErrorCode.INVALID_TIMEZONE,
+            f"{payload.timezone!r} is not an IANA timezone name.",
+            field="timezone",
+        ) from exc
+
+    row = db.get(DigestPrefModel, user.id)
+    if row is None:
+        row = DigestPrefModel(
+            user_id=user.id,
+            # 32 CSPRNG bytes, minted once. It outlives opt-out so an unsubscribe
+            # link in an old email keeps working.
+            unsubscribe_token=secrets.token_bytes(32),
         )
-    )
+        db.add(row)
+    row.opted_in = payload.opted_in
+    row.timezone = payload.timezone
+    row.updated_at = utcnow()
+    db.flush()
+
+    return DigestPrefResponse(digest_pref=_to_schema(row))
 
 
 @router.get(
@@ -63,14 +112,56 @@ def update_digest_pref(payload: UpdateDigestPrefRequest) -> DigestPrefResponse:
     summary="What this week's digest would contain",
     description=(
         "`would_send: false` with a reason is a normal answer — a digest with "
-        "fewer than 3 deals is skipped entirely rather than sent empty."
+        f"fewer than {MIN_DEALS_PER_DIGEST} deals is skipped entirely rather than "
+        "sent empty."
     ),
     responses=responses(401),
-    openapi_extra=CONTRACT_ONLY,
 )
-def preview_digest() -> DigestPreviewResponse:
+def preview_digest(
+    context: SessionContext,
+    db: Annotated[Session, Depends(get_session)],
+) -> DigestPreviewResponse:
+    _, user = context
+    if user is None:
+        return DigestPreviewResponse(
+            deals=[], would_send=False, reason="Sign in to preview your digest"
+        )
+
+    pref = db.get(DigestPrefModel, user.id)
+    if pref is None or not pref.opted_in:
+        return DigestPreviewResponse(
+            deals=[], would_send=False, reason="You are not opted in to the weekly digest"
+        )
+
+    taste = db.get(TasteProfile, user.id)
+    since = utcnow() - timedelta(days=DIGEST_WINDOW_DAYS)
+    query = (
+        sa.select(Deal, Merchant)
+        .join(Merchant, Merchant.id == Deal.merchant_id)
+        .where(Deal.status == "published", Deal.published_at >= since)
+    )
+    if taste is not None and taste.categories:
+        query = query.where(Deal.category_slug.in_(list(taste.categories)))
+    if taste is not None and taste.price_max is not None:
+        query = query.where(Deal.price_current <= taste.price_max)
+
+    rows = db.execute(
+        query.order_by(Deal.stats_saves.desc(), Deal.published_at.desc()).limit(10)
+    ).all()
+
+    deals = [to_feed_deal(deal, merchant).model_dump(mode="json") for deal, merchant in rows]
+    if len(deals) < MIN_DEALS_PER_DIGEST:
+        return DigestPreviewResponse(
+            deals=deals,
+            would_send=False,
+            reason=f"Only {len(deals)} matching deals this week — fewer than {MIN_DEALS_PER_DIGEST}",
+        )
+    # Honest even on the happy path: the preference is stored, but nothing is
+    # scheduled to act on it yet.
     return DigestPreviewResponse(
-        deals=[], would_send=False, reason="Fewer than 3 matching deals this week"
+        deals=deals,
+        would_send=True,
+        reason="No scheduler runs in the MVP — this is what the send would contain",
     )
 
 
@@ -82,9 +173,13 @@ def preview_digest() -> DigestPreviewResponse:
         "Renders a confirmation page only. Deliberately does not mutate: link "
         "prefetchers would otherwise unsubscribe people who never clicked."
     ),
-    openapi_extra=CONTRACT_ONLY,
 )
-def unsubscribe_landing(token: Annotated[str, Query(description="From the email footer")]) -> HTMLResponse:
+def unsubscribe_landing(
+    token: Annotated[str, Query(description="From the email footer")],
+) -> HTMLResponse:
+    # The token is not looked up here on purpose. Reporting "unknown token" on a
+    # GET would let anyone probe which tokens are live, and the page has nothing
+    # useful to say differently either way.
     return HTMLResponse(
         "<!doctype html><meta charset=utf-8><title>Unsubscribe</title>"
         "<p>Confirm you want to stop the weekly digest.</p>"
@@ -101,7 +196,35 @@ def unsubscribe_landing(token: Annotated[str, Query(description="From the email 
         "second click reads as a failure to the user."
     ),
     responses=responses(404, 422),
-    openapi_extra=CONTRACT_ONLY,
 )
-def unsubscribe(payload: UnsubscribeRequest) -> UnsubscribeResponse:
+def unsubscribe(
+    payload: UnsubscribeRequest,
+    db: Annotated[Session, Depends(get_session)],
+) -> UnsubscribeResponse:
+    try:
+        supplied = bytes.fromhex(payload.token)
+    except ValueError as exc:
+        raise APIError(ErrorCode.VALIDATION_FAILED, "Malformed token.", field="token") from exc
+
+    # Compared in constant time against every candidate rather than looked up by
+    # equality, so response timing does not leak a prefix of a valid token.
+    match = None
+    for row in db.scalars(sa.select(DigestPrefModel)).all():
+        if hmac.compare_digest(row.unsubscribe_token, supplied):
+            match = row
+    if match is None:
+        raise APIError(ErrorCode.NOT_FOUND, "Unknown unsubscribe token.")
+
+    match.opted_in = False
+    match.updated_at = utcnow()
     return UnsubscribeResponse(unsubscribed=True)
+
+
+def _to_schema(row: DigestPrefModel) -> DigestPref:
+    return DigestPref(
+        opted_in=row.opted_in,
+        timezone=row.timezone,
+        last_sent_at=row.last_sent_at,
+        # Null until a scheduler exists. A timestamp here would be a promise.
+        next_send_at=None,
+    )

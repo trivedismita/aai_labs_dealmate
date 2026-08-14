@@ -3,11 +3,12 @@
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 import type { DealUI, FeedTab, Personalization, SortBy } from "../_lib/types";
-import { fetchFeedFromApi, sendEvents } from "../_lib/api";
+import { fetchFeedFromApi, fetchSavedDeals, recordEvents } from "../_lib/api";
 import { timeGreeting, mapCanonicalToDealUI } from "../_lib/mappers";
 import { applyFilters, DEFAULT_FILTERS } from "../_lib/filters";
 import { getSavedOverrides, setSavedOverride, makeEvent } from "../_lib/savedDeals";
-import { getDisplayName } from "../../../lib/profile";
+import { getDisplayName, saveProfile } from "../../../lib/profile";
+import { fetchMe } from "../../../lib/api";
 import { DealsGrid } from "./DealsGrid";
 import { ForYouTabs } from "./ForYouTabs";
 import { OnboardingBanner, EmptyState } from "./FeedStates";
@@ -18,14 +19,23 @@ interface FeedClientProps {
   initialDeals: DealUI[];
   personalization: Personalization;
   needsOnboarding: boolean;
+  initialTab?: FeedTab;
 }
 
-export function FeedClient({ initialDeals, personalization, needsOnboarding }: FeedClientProps) {
+export function FeedClient({
+  initialDeals,
+  personalization,
+  needsOnboarding,
+  initialTab = "for_you",
+}: FeedClientProps) {
   const router = useRouter();
   const [deals, setDeals] = useState<DealUI[]>(initialDeals);
+  // null until GET /v1/deals/saved answers; distinguishes "not loaded" from
+  // "loaded and genuinely empty".
+  const [savedDeals, setSavedDeals] = useState<DealUI[] | null>(null);
   const [currentPersonalization, setCurrentPersonalization] = useState<Personalization>(personalization);
   const [currentNeedsOnboarding, setCurrentNeedsOnboarding] = useState(needsOnboarding);
-  const [tab, setTab] = useState<FeedTab>("for_you");
+  const [tab, setTab] = useState<FeedTab>(initialTab);
   const [sortBy, setSortBy] = useState<SortBy>("relevance");
   // Time-of-day greeting is client-local; SSR may differ, suppressed on the h1.
   const [greeting] = useState(() => timeGreeting());
@@ -41,12 +51,30 @@ export function FeedClient({ initialDeals, personalization, needsOnboarding }: F
       return prev.map((d) => ({ ...d, isSaved: overrides[d.id] ?? d.isSaved }));
     });
     void refreshAlertsCount();
+    // The greeting name comes from localStorage, which is empty on a browser
+    // where the session was restored from the cookie alone — "Good afternoon,
+    // there" reads as broken. The session knows who this is; ask it.
+    void (async () => {
+      const me = await fetchMe();
+      if (!me) return;
+      const name = me.user.display_name || me.user.email.split("@")[0];
+      setUserName(name);
+      saveProfile({ email: me.user.email, displayName: name });
+    })();
     // Re-validate personalization client-side with real API cookies.
     // Server component may have rendered fallback without cookies; client has them.
     void (async () => {
       const apiFeed = await fetchFeedFromApi({});
       if (apiFeed) {
-        setDeals(apiFeed.deals.map(mapCanonicalToDealUI));
+        const overrides = getSavedOverrides();
+        setDeals(
+          apiFeed.deals.map(mapCanonicalToDealUI).map((d) => ({
+            ...d,
+            // Server state is the base; a local override wins, so a save made
+            // while signed out is not silently reverted by the refetch.
+            isSaved: overrides[d.id] ?? d.isSaved,
+          })),
+        );
         setCurrentPersonalization(apiFeed.personalization);
         setCurrentNeedsOnboarding(apiFeed.needs_onboarding);
       }
@@ -72,32 +100,59 @@ export function FeedClient({ initialDeals, personalization, needsOnboarding }: F
 
   function handleSave(id: string) {
     const current = deals.find((d) => d.id === id)?.isSaved ?? false;
+    // The override is written before the request so the card flips instantly
+    // and survives a reload even when the user is signed out.
     const nowSaved = setSavedOverride(id, !current);
     setDeals((prev) => prev.map((d) => (d.id === id ? { ...d, isSaved: nowSaved } : d)));
-    void sendEvents([makeEvent(id, nowSaved ? "save" : "unsave")]);
+    // Drop the cached saved list so the tab re-reads rather than showing a
+    // count that no longer matches what the server holds.
+    setSavedDeals(null);
+    void recordEvents([makeEvent(id, nowSaved ? "save" : "unsave")]);
   }
 
   function handleOpen(id: string) {
-    void sendEvents([makeEvent(id, "open")]);
+    void recordEvents([makeEvent(id, "open")]);
     const deal = deals.find((d) => d.id === id);
     if (deal) window.open(deal.url, "_blank", "noopener,noreferrer");
   }
 
+  // Saves older than the loaded page only exist server-side, so the saved tab
+  // asks for them rather than filtering what happens to be on screen.
+  useEffect(() => {
+    if (tab !== "saved") return;
+    let cancelled = false;
+    void (async () => {
+      const wire = await fetchSavedDeals();
+      if (cancelled || !wire) return;
+      const overrides = getSavedOverrides();
+      setSavedDeals(
+        wire
+          .map(mapCanonicalToDealUI)
+          .map((d) => ({ ...d, isSaved: overrides[d.id] ?? true }))
+          .filter((d) => d.isSaved),
+      );
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [tab]);
+
   const visible = useMemo(() => {
-    let out = deals;
-    if (tab === "saved") out = out.filter((d) => d.isSaved);
+    // Signed out, or the endpoint was unreachable: fall back to filtering the
+    // page in hand, which is still correct for saves made this session.
+    const out = tab === "saved" ? (savedDeals ?? deals.filter((d) => d.isSaved)) : deals;
     // "following" is a no-op for now: follows arrive with the alerts feature.
     return applyFilters(out, { ...DEFAULT_FILTERS, sortBy });
-  }, [deals, tab, sortBy]);
+  }, [deals, savedDeals, tab, sortBy]);
 
   const counts = useMemo(
     () => ({
       for_you: deals.length,
       following: 0,
-      saved: deals.filter((d) => d.isSaved).length,
+      saved: savedDeals?.length ?? deals.filter((d) => d.isSaved).length,
       alerts: alertsCount,
     }),
-    [deals, alertsCount],
+    [deals, savedDeals, alertsCount],
   );
 
   return (

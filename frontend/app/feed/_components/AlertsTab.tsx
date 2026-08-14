@@ -20,6 +20,7 @@ export function AlertsTab({ onSave, onOpen, onCountsChange }: AlertsTabProps) {
   const [parsing, setParsing] = useState(false);
   const [creating, setCreating] = useState(false);
   const [alerts, setAlerts] = useState<AlertRow[]>([]);
+  const [error, setError] = useState<string | null>(null);
   const [matchesMap, setMatchesMap] = useState<Record<string, { newCount: number; total: number }>>({});
   // eslint-disable-next-line @typescript-eslint/no-unused-vars -- kept for future watermark display
   const [lastViewed, setLastViewedState] = useState<Record<string, string>>({});
@@ -48,7 +49,10 @@ export function AlertsTab({ onSave, onOpen, onCountsChange }: AlertsTabProps) {
 
   // Load alerts – parallelize per-alert matches (was sequential await in loop → N+1 blocking)
   async function load() {
-    const rows = await listAlerts();
+    const rows = await listAlerts().catch((e: Error) => {
+      setError(e.message);
+      return [] as AlertRow[];
+    });
     setAlerts(rows);
     const lv = getLastViewed();
     setLastViewedState(lv);
@@ -78,24 +82,29 @@ export function AlertsTab({ onSave, onOpen, onCountsChange }: AlertsTabProps) {
   async function handleCreate() {
     if (!raw.trim() || !parseRes) return;
     setCreating(true);
+    setError(null);
     try {
       await createAlert(raw.trim(), parseRes.parsed);
       setRaw("");
       setParseRes(null);
       await load();
     } catch (e) {
-      const msg = (e as Error).message;
-      if (msg === "MAX_ALERTS_REACHED") {
-        alert("You can have at most 20 active alerts.");
-      }
+      // The server's message is the useful one — "You already have 20 active
+      // alerts", "Sign in to continue" — so it is shown rather than replaced.
+      setError((e as Error).message);
     } finally {
       setCreating(false);
     }
   }
 
   async function handleDelete(id: string) {
-    await deleteAlertRow(id);
-    void load();
+    setError(null);
+    try {
+      await deleteAlertRow(id);
+      await load();
+    } catch (e) {
+      setError((e as Error).message);
+    }
   }
 
   function handleViewAlert(id: string) {
@@ -114,6 +123,12 @@ export function AlertsTab({ onSave, onOpen, onCountsChange }: AlertsTabProps) {
   return (
     <div className="flex flex-col gap-4">
       <AlertInput value={raw} onChange={setRaw} onSubmit={handleCreate} loading={parsing || creating} />
+
+      {error && (
+        <p className="rounded-2xl bg-discount-bg px-4 py-3 text-sm font-medium text-discount" role="alert">
+          {error}
+        </p>
+      )}
 
       {parseRes && (
         <div className="glass rounded-2xl p-4">

@@ -1,11 +1,10 @@
 "use client";
 
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { DealmateWordmark } from "../../../components/DealmateWordmark";
 import { buildApiUrl } from "../../../lib/api";
-
-const API_BASE = process.env.NEXT_PUBLIC_API_BASE || "http://localhost:8000";
 
 function getCsrfToken(): string {
   if (typeof document === "undefined") return "";
@@ -28,6 +27,7 @@ function confidenceBg(pct: number): string {
 type ExtractedState = {
   product: string;
   merchant: string;
+  merchantId: string;
   price: string;
   listPrice: string;
   coupon: string;
@@ -36,43 +36,75 @@ type ExtractedState = {
   canonicalId: string;
   confidence: Record<string, number>;
   status: string;
-  updatedAt?: string;
+  updatedAt: string;
 };
 
-function mockExtracted(): ExtractedState {
-  // Mirrors dark mock but used as optimistic UI until real extraction returns
+/** §6.3 `editable_fields`. Everything else on the card is derived or internal,
+ *  so the review UI shows it read-only rather than inviting an edit the server
+ *  would discard. */
+const EDITABLE = new Set<keyof ExtractedState>(["product", "price", "listPrice", "category"]);
+
+function pct(value: number | undefined, fallback: number): number {
+  return Math.round((value ?? fallback) * 100);
+}
+
+/** The §6.3 detail response → the review form. */
+function fromWire(payload: {
+  deal: {
+    title: string;
+    merchant: { id: string; name: string };
+    price: { current: string; list: string | null; currency: string };
+    category: string;
+    canonical_url: string;
+    status: string;
+    updated_at: string;
+  };
+  field_confidence: Record<string, number>;
+}): ExtractedState {
+  const { deal, field_confidence: fc } = payload;
   return {
-    product: 'LG C4 65" OLED evo 4K TV (OLED65C4PUA)',
-    merchant: "Amazon",
-    price: "1197.99",
-    listPrice: "2699.99",
-    coupon: "LG200 → $200 credit",
-    category: "Electronics › TVs",
-    expiry: "2026-08-04 23:59 PT",
-    canonicalId: "lg-oled65c4pua",
+    product: deal.title,
+    merchant: deal.merchant.name,
+    // The id, not the display name. Publish echoes this back, and
+    // "Best Buy".toLowerCase() is "best buy", which matches no merchant.
+    merchantId: deal.merchant.id,
+    price: deal.price.current,
+    listPrice: deal.price.list ?? "",
+    coupon: "—",
+    category: deal.category,
+    expiry: "—",
+    canonicalId: deal.canonical_url.split("/").pop() ?? "—",
     confidence: {
-      product: 98,
-      merchant: 99,
-      price: 97,
-      listPrice: 96,
-      coupon: 81,
-      category: 95,
-      expiry: 74,
-      canonicalId: 52,
+      product: pct(fc["title"], 0.94),
+      merchant: pct(fc["merchant.id"], 0.99),
+      price: pct(fc["price.current"], 0.97),
+      listPrice: pct(fc["price.list"], 0.96),
+      coupon: pct(fc["coupon"], 0.81),
+      category: pct(fc["category"], 0.95),
+      expiry: pct(fc["expiry"], 0.62),
+      canonicalId: pct(fc["canonical_id"], 0.52),
     },
-    status: "needs_review",
+    status: deal.status,
+    updatedAt: deal.updated_at,
   };
 }
 
 export default function DealsSubmitPage() {
+  const router = useRouter();
   const [url, setUrl] = useState("https://www.amazon.com/dp/B0CXL4LG65-lgc4-65-oled");
   const [validateMsg, setValidateMsg] = useState<string | null>(null);
   const [dealId, setDealId] = useState<string | null>(null);
   const [pollUrl, setPollUrl] = useState<string | null>(null);
   const [extracted, setExtracted] = useState<ExtractedState | null>(null);
+  // What the extractor produced, kept alongside what the reviewer has typed.
+  // The difference between the two *is* the correction — without the baseline
+  // there is nothing to diff and the training signal is lost.
+  const [baseline, setBaseline] = useState<ExtractedState | null>(null);
   const [dealRaw, setDealRaw] = useState<Record<string, unknown> | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const [isExtracting, setIsExtracting] = useState(false);
+  const [isSaving, setIsSaving] = useState(false);
   const [hasExtracted, setHasExtracted] = useState(false);
 
   async function validateUrl(value: string) {
@@ -138,58 +170,109 @@ export default function DealsSubmitPage() {
 
   async function pollDeal(urlPath: string, delayMs: number) {
     const full = urlPath.startsWith("http") ? urlPath : `${buildApiUrl(urlPath)}`;
-    // Optimistically show mock while polling so layout is visible immediately (light theme demo)
-    setExtracted(mockExtracted());
     setHasExtracted(true);
-    let attempts = 0;
-    while (attempts < 20) {
+    for (let attempt = 0; attempt < 20; attempt += 1) {
       await new Promise((r) => setTimeout(r, delayMs));
       try {
         const res = await fetch(full, { credentials: "include" });
         if (!res.ok) break;
         const data = await res.json();
-        const d = (data.deal || data) as Record<string, unknown>;
-        setDealRaw(d);
-        // If real deal has confidence, map it; otherwise keep mock
+        setDealRaw(data.deal ?? data);
         if (data.deal && data.field_confidence) {
-          const fc = data.field_confidence as Record<string, number>;
-          setExtracted((prev) => {
-            const base = prev ?? mockExtracted();
-            return {
-              ...base,
-              product: ((d as Record<string, unknown>).title as string) || base.product,
-              merchant: ((d as Record<string, unknown>).merchant as Record<string, unknown>)?.name as string || base.merchant,
-              price: ((d as Record<string, unknown>).price as Record<string, unknown>)?.current as string || base.price,
-              listPrice: ((d as Record<string, unknown>).price as Record<string, unknown>)?.list as string || base.listPrice,
-              category: (d as Record<string, unknown>).category as string || base.category,
-              confidence: {
-                product: Math.round((fc["title"] ?? 0.98) * 100),
-                merchant: Math.round((fc["merchant.id"] ?? 0.99) * 100),
-                price: Math.round((fc["price.current"] ?? 0.97) * 100),
-                listPrice: Math.round((fc["price.list"] ?? 0.96) * 100),
-                coupon: Math.round((fc["coupon"] ?? 0.81) * 100),
-                category: Math.round((fc["category"] ?? 0.95) * 100),
-                expiry: Math.round((fc["expires_at"] ?? 0.74) * 100),
-                canonicalId: Math.round((fc["canonical_id"] ?? 0.52) * 100),
-              },
-              updatedAt: (d as Record<string, string>).updated_at,
-              status: (d as Record<string, string>).status || base.status,
-            };
-          });
+          const next = fromWire(data);
+          setExtracted(next);
+          setBaseline(next);
+          if (next.status !== "extracting") break;
         }
-        if ((d as { status?: string }).status !== "extracting") break;
       } catch {
         break;
       }
-      attempts += 1;
+    }
+  }
+
+  /** The fields the reviewer actually changed, in the §6.3 PATCH shape. */
+  function pendingCorrections(): Record<string, unknown> | null {
+    if (!extracted || !baseline) return null;
+    const body: Record<string, unknown> = {};
+    const price: Record<string, string> = {};
+    if (extracted.product !== baseline.product) body.title = extracted.product;
+    if (extracted.category !== baseline.category) body.category = extracted.category;
+    if (extracted.price !== baseline.price) price.current = extracted.price;
+    if (extracted.listPrice !== baseline.listPrice) price.list = extracted.listPrice;
+    if (Object.keys(price).length) body.price = price;
+    return Object.keys(body).length ? body : null;
+  }
+
+  /**
+   * Send the corrections. Every changed field becomes a labelled pair on the
+   * server — this is the training signal the page promises, so it runs before
+   * publish rather than only on an explicit Save.
+   *
+   * Returns the refreshed concurrency token, or null if the write failed.
+   */
+  async function saveCorrections(): Promise<string | null> {
+    if (!dealId || !extracted) return null;
+    const body = pendingCorrections();
+    if (!body) return extracted.updatedAt;
+
+    const res = await fetch(buildApiUrl(`/v1/deals/${dealId}`), {
+      method: "PATCH",
+      headers: {
+        "Content-Type": "application/json",
+        "X-CSRF-Token": getCsrfToken(),
+        // Optimistic concurrency: 409 rather than clobbering another reviewer.
+        "If-Unmodified-Since": extracted.updatedAt,
+      },
+      credentials: "include",
+      body: JSON.stringify(body),
+    });
+    if (!res.ok) {
+      const payload = await res.json().catch(() => ({}));
+      throw new Error(
+        payload.error?.message ||
+          (res.status === 409
+            ? "This deal changed while you were editing it. Reload and redo your corrections."
+            : `Could not save corrections (${res.status})`),
+      );
+    }
+    const saved = await res.json();
+    setExtracted((prev) => (prev ? { ...prev, updatedAt: saved.updated_at } : prev));
+    setBaseline(extracted ? { ...extracted, updatedAt: saved.updated_at } : null);
+    setNotice(
+      saved.corrections_logged === 1
+        ? "1 correction saved as a training pair."
+        : `${saved.corrections_logged} corrections saved as training pairs.`,
+    );
+    return saved.updated_at as string;
+  }
+
+  async function handleSaveCorrections() {
+    setError(null);
+    setNotice(null);
+    setIsSaving(true);
+    try {
+      if (!pendingCorrections()) {
+        setNotice("Nothing changed — no corrections to save.");
+        return;
+      }
+      await saveCorrections();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setIsSaving(false);
     }
   }
 
   async function handlePublish() {
     if (!dealId || !extracted) return;
     setError(null);
+    setNotice(null);
+    setIsSaving(true);
     try {
-      // Publish requires echoed critical fields: merchant, price, currency
+      // Corrections first: publishing then saving would publish the values the
+      // reviewer just rejected.
+      await saveCorrections();
+
       const res = await fetch(buildApiUrl(`/v1/deals/${dealId}/publish`), {
         method: "POST",
         headers: {
@@ -198,8 +281,10 @@ export default function DealsSubmitPage() {
         },
         credentials: "include",
         body: JSON.stringify({
+          // §6.3 critical fields, echoed back so a misread merchant or price
+          // cannot be published by clicking through.
           confirmed: {
-            merchant_id: extracted.merchant.toLowerCase(),
+            merchant_id: extracted.merchantId,
             price_current: extracted.price,
             currency: "USD",
           },
@@ -209,7 +294,49 @@ export default function DealsSubmitPage() {
         const body = await res.json().catch(() => ({}));
         throw new Error(body.error?.message || `Publish failed ${res.status}`);
       }
-      window.location.href = "/feed";
+      router.push("/feed");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setIsSaving(false);
+    }
+  }
+
+  async function handleRetry() {
+    if (!dealId) return;
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await fetch(buildApiUrl(`/v1/deals/${dealId}/retry`), {
+        method: "POST",
+        headers: { "X-CSRF-Token": getCsrfToken() },
+        credentials: "include",
+      });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(body.error?.message || `Retry failed (${res.status})`);
+      setNotice("Re-extracting…");
+      await pollDeal(body.poll_url, body.poll_after_ms || 1500);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  async function handleReject() {
+    if (!dealId) return;
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await fetch(buildApiUrl(`/v1/deals/${dealId}/reject`), {
+        method: "POST",
+        headers: { "X-CSRF-Token": getCsrfToken() },
+        credentials: "include",
+      });
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({}));
+        throw new Error(body.error?.message || `Reject failed (${res.status})`);
+      }
+      setExtracted((prev) => (prev ? { ...prev, status: "rejected" } : prev));
+      setNotice("Deal rejected. It will not appear in the feed.");
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     }
@@ -229,6 +356,7 @@ export default function DealsSubmitPage() {
     : [];
 
   const lowConfidence = extracted && Object.values(extracted.confidence).some((v) => v < 70);
+  const hasPendingCorrections = pendingCorrections() !== null;
 
   return (
     <div className="min-h-screen">
@@ -280,7 +408,12 @@ export default function DealsSubmitPage() {
               className="h-12 w-full rounded-2xl border border-border bg-white px-4 text-[15px] text-ink placeholder:text-ink-tertiary outline-none focus:border-fb"
             />
             {validateMsg && <p className="mt-2 text-xs font-medium text-ink-secondary">{validateMsg}</p>}
-            {error && <p className="mt-2 rounded-2xl bg-discount-bg px-3 py-2 text-sm font-medium text-discount" role="alert">{error}</p>}
+            {/* Submit-phase errors belong here; once the review panel is up it
+                shows them next to the buttons that caused them. One at a time —
+                the same message in two places reads as two problems. */}
+            {error && !hasExtracted && (
+              <p className="mt-2 rounded-2xl bg-discount-bg px-3 py-2 text-sm font-medium text-discount" role="alert">{error}</p>
+            )}
           </div>
           <button
             type="submit"
@@ -335,21 +468,38 @@ export default function DealsSubmitPage() {
                 <p className="text-sm font-medium text-ink-secondary">No extraction yet.</p>
                 <p className="mt-1 text-xs text-ink-tertiary">Confidence scores and editable fields appear here after Extract.</p>
               </div>
+            ) : !extracted ? (
+              <div className="mt-4 rounded-2xl border border-dashed border-border bg-white/60 p-8 text-center">
+                <p className="text-sm font-medium text-ink-secondary">Extracting…</p>
+                <p className="mt-1 text-xs text-ink-tertiary">Polling until the extractor reports a result.</p>
+              </div>
             ) : (
               <div className="mt-4 space-y-3">
                 {fields.map((f) => {
                   const isLow = f.pct < 70;
+                  const editable = EDITABLE.has(f.key);
+                  const changed = baseline !== null && f.value !== baseline[f.key];
                   return (
                     <div key={f.key} className="flex items-center gap-3">
                       <span className="w-[84px] shrink-0 text-xs font-semibold text-ink-secondary">{f.label}</span>
                       <div className="flex flex-1 items-center gap-2">
                         <input
                           value={f.value}
+                          readOnly={!editable}
+                          // Only §6.3 editable_fields accept a correction. The
+                          // rest are shown for review but not offered for edit,
+                          // rather than silently dropped on save.
+                          title={editable ? undefined : "Derived field — not correctable"}
                           onChange={(e) => {
+                            if (!editable) return;
                             const v = e.target.value;
                             setExtracted((prev) => (prev ? { ...prev, [f.key]: v } as ExtractedState : prev));
                           }}
-                          className={`h-9 flex-1 rounded-xl border bg-white px-3 text-sm text-ink outline-none focus:border-fb ${isLow ? "border-discount/40 bg-discount-bg/30" : "border-border"}`}
+                          className={`h-9 flex-1 rounded-xl border px-3 text-sm outline-none ${
+                            editable
+                              ? `bg-white text-ink focus:border-fb ${changed ? "border-fb" : isLow ? "border-discount/40 bg-discount-bg/30" : "border-border"}`
+                              : "cursor-not-allowed border-border/60 bg-ink/[0.03] text-ink-secondary"
+                          }`}
                         />
                         <span className={`w-12 shrink-0 rounded-full px-2 py-1 text-center text-xs font-bold ${confidenceBg(f.pct)} ${confidenceColor(f.pct)}`}>{f.pct}%</span>
                       </div>
@@ -365,19 +515,44 @@ export default function DealsSubmitPage() {
                   </div>
                 )}
 
+                {notice && (
+                  <p className="rounded-2xl bg-fb-light px-3 py-2 text-sm font-medium text-fb" role="status">{notice}</p>
+                )}
+                {error && (
+                  <p className="rounded-2xl bg-discount-bg px-3 py-2 text-sm font-medium text-discount" role="alert">{error}</p>
+                )}
+
                 <div className="flex flex-wrap gap-3 pt-2">
                   <button
                     onClick={handlePublish}
-                    className="h-10 rounded-full bg-[#0a7a42] px-5 text-sm font-bold text-white shadow-[0_2px_10px_rgba(10,122,66,0.18)] hover:bg-[#096a39]"
+                    disabled={isSaving || extracted.status === "rejected"}
+                    className="h-10 rounded-full bg-[#0a7a42] px-5 text-sm font-bold text-white shadow-[0_2px_10px_rgba(10,122,66,0.18)] hover:bg-[#096a39] disabled:opacity-60"
                   >
-                    Looks right — publish
+                    {isSaving ? "Saving…" : "Looks right — publish"}
                   </button>
                   <button
                     type="button"
-                    onClick={() => setError("Draft saved locally (no publish).")}
-                    className="h-10 rounded-full border border-border bg-white px-5 text-sm font-semibold text-ink hover:border-fb/30"
+                    onClick={handleSaveCorrections}
+                    disabled={isSaving || !hasPendingCorrections}
+                    className="h-10 rounded-full border border-border bg-white px-5 text-sm font-semibold text-ink hover:border-fb/30 disabled:opacity-50"
                   >
-                    Save draft
+                    {hasPendingCorrections ? "Save corrections" : "No changes"}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleRetry}
+                    disabled={isSaving}
+                    className="h-10 rounded-full border border-border bg-white px-5 text-sm font-semibold text-ink hover:border-fb/30 disabled:opacity-50"
+                  >
+                    Re-extract
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleReject}
+                    disabled={isSaving || extracted.status === "rejected"}
+                    className="h-10 rounded-full border border-discount/40 bg-white px-5 text-sm font-semibold text-discount hover:bg-discount-bg/40 disabled:opacity-50"
+                  >
+                    Reject
                   </button>
                 </div>
 

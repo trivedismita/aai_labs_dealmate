@@ -3,121 +3,130 @@
 import type {
   AlertRow,
   AlertMatch,
-  DealUI,
+  AlertStatus,
+  CanonicalDeal,
   ParseAlertResponse,
   ParsedAlert,
 } from "./types";
-import { MOCK_DEALS } from "./mockDeals";
 import { mapCanonicalToDealUI } from "./mappers";
+import { buildApiUrl } from "../../../lib/api";
 
-// Alerts boundary — today: deterministic mocks shaped like API spec §6.6.
-// Later: only this file changes to call real POST /v1/alerts/parse etc.
+// Alerts boundary — API spec §6.6.
+//
+// Money is a decimal string on the wire and a number in the UI, so that
+// conversion happens here and nowhere else. Everything above this file works in
+// `AlertRow`/`ParsedAlert`; everything below it is the wire format.
+//
+// The one thing still local is the red-dot watermark: the server has no
+// per-viewer `has_new`, and "which matches has this person already looked at"
+// is genuinely browser state rather than account state.
 
-const STORAGE = "dealmate.alerts.v1";
 const LAST_VIEWED = "dealmate.alerts.lastViewed.v1";
 
-// --- Simple NL parser (mock) ---
-// Real parser is LLM + taxonomy lookup. Mock uses keyword rules to return
-// spec-shaped {parsed, confidence, ambiguities}.
+interface WireParsed {
+  category: string | null;
+  attributes: string[];
+  max_price: string | null;
+  currency: string;
+}
 
-function mockParse(raw: string): ParseAlertResponse {
-  const q = raw.toLowerCase().trim();
-  const ambiguities: ParseAlertResponse["ambiguities"] = [];
-  let category: string | null = null;
-  const attributes: string[] = [];
-  let max_price: number | null = null;
-  let priceConf = 0.0;
+interface WireAmbiguity {
+  token: string;
+  reason: string;
+  suggestions: string[];
+}
 
-  if (q.includes("nike") || q.includes("air force") || q.includes("af1") || q.includes("shoe") || q.includes("sneaker")) {
-    category = "apparel.shoes";
-  } else if (q.includes("keyboard")) {
-    category = "electronics.keyboard";
-  } else if (q.includes("monitor") || q.includes("display")) {
-    category = "electronics.monitor";
-  } else if (q.includes("headphone") || q.includes("audio") || q.includes("earbud")) {
-    category = "electronics.audio";
-  } else if (q.length > 0) {
-    // unknown category → null, low confidence
+interface WireAlert {
+  id: string;
+  raw_nl_input: string;
+  parsed: WireParsed;
+  ambiguities: WireAmbiguity[];
+  status: AlertStatus;
+  scope: string;
+  match_count: number;
+  created_at: string;
+  updated_at: string;
+}
+
+function csrfHeaders(): Record<string, string> {
+  const headers: Record<string, string> = { "Content-Type": "application/json" };
+  if (typeof document !== "undefined") {
+    const match = document.cookie.match(/(?:^|; )dealmate_csrf=([^;]*)/);
+    if (match) headers["X-CSRF-Token"] = decodeURIComponent(match[1]);
   }
+  return headers;
+}
 
-  if (q.includes("running") || q.includes("run")) attributes.push("running");
-  if (q.includes("wireless")) attributes.push("wireless");
-  if (q.includes("mechanical")) attributes.push("mechanical");
-  if (q.includes("oled")) attributes.push("oled");
-
-  // Price: extract "under $X", "$X", "under X"
-  const priceMatch = q.match(/under\s*\$?\s*(\d+)|^\s*\$?\s*(\d+)\s*$/i) || q.match(/\$?\s*(\d+)\s*(dollars|usd)?\s*$/i);
-  if (priceMatch) {
-    const rawNum = priceMatch[1] ?? priceMatch[2] ?? priceMatch[3];
-    if (rawNum) {
-      max_price = Number(rawNum);
-      priceConf = 0.9;
-    }
-  } else if (q.includes("cheap") || q.includes("budget")) {
-    max_price = 50;
-    priceConf = 0.45;
-    ambiguities.push({
-      field: "max_price",
-      snippet: q.match(/cheap|budget/)?.[0] ?? "cheap",
-      reason: "We weren't sure about 'cheap' – did you mean under $50?",
+async function call<T>(path: string, init?: RequestInit): Promise<T | null> {
+  let res: Response;
+  try {
+    res = await fetch(buildApiUrl(path), {
+      credentials: "include",
+      cache: "no-store",
+      ...init,
     });
-  }
-
-  const catConf = category ? 0.92 : q.length ? 0.35 : 0.0;
-  const attrConf = attributes.length ? 0.85 : 0.4;
-
-  const parsed: ParsedAlert = {
-    category,
-    attributes,
-    max_price,
-    currency: max_price != null ? "USD" : null,
-    brand: q.includes("nike") ? "nike" : q.includes("adidas") ? "adidas" : null,
-  };
-
-  return {
-    parsed,
-    confidence: { category: catConf, attributes: attrConf, max_price: priceConf },
-    ambiguities,
-  };
-}
-
-function readAlerts(): AlertRow[] {
-  if (typeof window === "undefined") return [];
-  try {
-    return JSON.parse(window.localStorage.getItem(STORAGE) ?? "[]");
   } catch {
-    return [];
+    throw new Error("Unable to reach the alerts service.");
   }
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({}));
+    // Surface the server's own message: "You already have 20 active alerts"
+    // is actionable, "request failed" is not.
+    throw new Error(body?.error?.message || `Request failed (${res.status})`);
+  }
+  if (res.status === 204) return null;
+  return (await res.json()) as T;
 }
 
-function writeAlerts(rows: AlertRow[]) {
-  if (typeof window === "undefined") return;
-  try {
-    window.localStorage.setItem(STORAGE, JSON.stringify(rows));
-  } catch {}
+function toParsedAlert(wire: WireParsed): ParsedAlert {
+  return {
+    category: wire.category,
+    attributes: wire.attributes ?? [],
+    max_price: wire.max_price != null ? Number(wire.max_price) : null,
+    currency: wire.currency ?? null,
+  };
 }
 
-function seedMatches(parsed: ParsedAlert): DealUI[] {
-  // Return a few mock deals matching the parsed category/brand/price.
-  return MOCK_DEALS.filter((d) => {
-    const p = Number(d.price.current);
-    if (parsed.max_price != null && p > parsed.max_price) return false;
-    if (parsed.category && !d.category.includes(parsed.category.split(".").pop() ?? "")) {
-      // loose: allow cross-category for demo, but prefer matching
-      // We'll still include if brand matches.
-      if (!parsed.brand || !d.merchant.id.includes(parsed.brand)) return false;
-    }
-    if (parsed.brand && !d.merchant.id.includes(parsed.brand) && !d.title.toLowerCase().includes(parsed.brand)) {
-      return false;
-    }
-    return true;
-  })
-    .slice(0, 6)
-    .map(mapCanonicalToDealUI);
+function toWireParsed(parsed: ParsedAlert): WireParsed {
+  return {
+    category: parsed.category,
+    attributes: parsed.attributes,
+    // Decimal string, two places — money is never a float on the wire (§6.0).
+    max_price: parsed.max_price != null ? parsed.max_price.toFixed(2) : null,
+    currency: "USD",
+  };
+}
+
+function toAlertRow(wire: WireAlert): AlertRow {
+  const parsed = toParsedAlert(wire.parsed);
+  return {
+    id: wire.id,
+    raw_nl_input: wire.raw_nl_input,
+    parsed,
+    // A stored alert carries no per-field confidence: its values were resolved
+    // to taxonomy slugs before it was saved, so there is nothing left to be
+    // unsure about. Reported as certain rather than as a fabricated score.
+    confidence: {
+      category: parsed.category ? 1 : 0,
+      attributes: parsed.attributes.length ? 1 : 0,
+      max_price: parsed.max_price != null ? 1 : 0,
+    },
+    ambiguities: (wire.ambiguities ?? []).map((a) => ({
+      field: "general" as const,
+      snippet: a.token,
+      reason: a.reason,
+    })),
+    status: wire.status,
+    scope: wire.scope,
+    match_count: wire.match_count,
+    created_at: wire.created_at,
+    updated_at: wire.updated_at,
+    // Filled in by listAlertMatches — the list endpoint returns counts, not cards.
+    matches_preview: [],
+  };
 }
 
 export async function parseAlert(raw: string): Promise<ParseAlertResponse> {
-  await new Promise((r) => setTimeout(r, 300));
   if (!raw.trim()) {
     return {
       parsed: { category: null, attributes: [], max_price: null, currency: null },
@@ -125,101 +134,85 @@ export async function parseAlert(raw: string): Promise<ParseAlertResponse> {
       ambiguities: [],
     };
   }
-  return mockParse(raw);
+  const wire = await call<{
+    parsed: WireParsed;
+    confidence: Record<string, number>;
+    ambiguities: WireAmbiguity[];
+  }>("/v1/alerts/parse", {
+    method: "POST",
+    headers: csrfHeaders(),
+    body: JSON.stringify({ raw_nl_input: raw }),
+  });
+  if (!wire) throw new Error("Unable to parse that alert.");
+
+  return {
+    parsed: toParsedAlert(wire.parsed),
+    confidence: {
+      category: wire.confidence.category ?? 0,
+      attributes: wire.confidence.attributes ?? 0,
+      max_price: wire.confidence.max_price ?? 0,
+    },
+    ambiguities: wire.ambiguities.map((a) => ({
+      field: "general" as const,
+      snippet: a.token,
+      reason: a.suggestions.length
+        ? `${a.reason} — try ${a.suggestions.join(", ")}`
+        : a.reason,
+    })),
+  };
 }
 
 export async function listAlerts(): Promise<AlertRow[]> {
-  await new Promise((r) => setTimeout(r, 200));
-  const rows = readAlerts();
-  // Enrich with fresh match counts for demo
-  if (rows.length === 0) {
-    // Seed 2 alerts for first-time viewing
-    const seeded: AlertRow[] = [
-      {
-        id: "alert_nike_af1",
-        raw_nl_input: "Nike air force 1 under $120",
-        parsed: { category: "apparel.shoes", attributes: [], max_price: 120, currency: "USD", brand: "nike" },
-        confidence: { category: 0.92, attributes: 0.4, max_price: 0.9 },
-        ambiguities: [],
-        status: "active",
-        scope: "new_deals_only",
-        match_count: 5,
-        created_at: new Date(Date.now() - 86400 * 1000 * 2).toISOString(),
-        updated_at: new Date().toISOString(),
-        matches_preview: seedMatches({ category: "apparel.shoes", attributes: [], max_price: 120, currency: "USD", brand: "nike" }).slice(0, 3),
-      },
-      {
-        id: "alert_adidas_run",
-        raw_nl_input: "adidas running shoes",
-        parsed: { category: "apparel.shoes", attributes: ["running"], max_price: null, currency: null, brand: "adidas" },
-        confidence: { category: 0.88, attributes: 0.85, max_price: 0 },
-        ambiguities: [],
-        status: "active",
-        scope: "new_deals_only",
-        match_count: 3,
-        created_at: new Date(Date.now() - 86400 * 1000).toISOString(),
-        updated_at: new Date().toISOString(),
-        matches_preview: seedMatches({ category: "apparel.shoes", attributes: ["running"], max_price: null, currency: null, brand: "adidas" }).slice(0, 3),
-      },
-    ];
-    writeAlerts(seeded);
-    return seeded;
-  }
-  return rows;
+  const wire = await call<{ alerts: WireAlert[] }>("/v1/alerts");
+  return (wire?.alerts ?? []).map(toAlertRow);
 }
 
 export async function createAlert(raw: string, parsed: ParsedAlert): Promise<AlertRow> {
-  await new Promise((r) => setTimeout(r, 250));
-  const rows = readAlerts();
-  if (rows.length >= 20) {
-    throw new Error("MAX_ALERTS_REACHED");
-  }
-  const confidence = { category: parsed.category ? 0.9 : 0.35, attributes: parsed.attributes.length ? 0.8 : 0.4, max_price: parsed.max_price != null ? 0.85 : 0 };
-  const newAlert: AlertRow = {
-    id: `alert_${Date.now()}`,
-    raw_nl_input: raw,
-    parsed,
-    confidence,
-    ambiguities: [],
-    status: "active",
-    scope: "new_deals_only",
-    match_count: 0,
-    created_at: new Date().toISOString(),
-    updated_at: new Date().toISOString(),
-    matches_preview: seedMatches(parsed).slice(0, 3),
-  };
-  newAlert.match_count = newAlert.matches_preview.length;
-  const updated = [newAlert, ...rows];
-  writeAlerts(updated);
-  return newAlert;
+  const wire = await call<{ alert: WireAlert }>("/v1/alerts", {
+    method: "POST",
+    headers: csrfHeaders(),
+    body: JSON.stringify({ raw_nl_input: raw, parsed: toWireParsed(parsed) }),
+  });
+  if (!wire) throw new Error("Unable to create that alert.");
+  return toAlertRow(wire.alert);
 }
 
-export async function updateAlertStatus(id: string, status: "active" | "paused"): Promise<void> {
-  const rows = readAlerts();
-  const updated = rows.map((r) => (r.id === id ? { ...r, status, updated_at: new Date().toISOString() } : r));
-  writeAlerts(updated);
+export async function updateAlertStatus(id: string, status: AlertStatus): Promise<void> {
+  await call(`/v1/alerts/${id}`, {
+    method: "PATCH",
+    headers: csrfHeaders(),
+    body: JSON.stringify({ status }),
+  });
 }
 
 export async function deleteAlertRow(id: string): Promise<void> {
-  const rows = readAlerts();
-  writeAlerts(rows.filter((r) => r.id !== id));
+  await call(`/v1/alerts/${id}`, { method: "DELETE", headers: csrfHeaders() });
 }
 
-export async function listAlertMatches(id: string, cursor?: string | null): Promise<{ matches: AlertMatch[]; next_cursor: null }> {
-  void cursor;
-  const rows = readAlerts();
-  const row = rows.find((r) => r.id === id);
-  if (!row) return { matches: [], next_cursor: null };
-  const matches: AlertMatch[] = row.matches_preview.map((deal) => ({
-    alert_id: id,
-    deal_id: deal.id,
-    matched_at: new Date(Date.now() - Math.random() * 86400000).toISOString(),
-    deal,
-  }));
-  return { matches, next_cursor: null };
+export async function listAlertMatches(
+  id: string,
+  cursor?: string | null,
+): Promise<{ matches: AlertMatch[]; next_cursor: string | null }> {
+  const query = cursor ? `?cursor=${encodeURIComponent(cursor)}` : "";
+  const wire = await call<{ deals: CanonicalDeal[]; next_cursor: string | null }>(
+    `/v1/alerts/${id}/matches${query}`,
+  ).catch(() => null);
+
+  const deals = wire?.deals ?? [];
+  return {
+    matches: deals.map((deal) => ({
+      alert_id: id,
+      deal_id: deal.deal_id,
+      // The feed projection carries no per-match timestamp. Matches come back
+      // newest-first and published_at is the closest honest stand-in.
+      matched_at: deal.published_at ?? new Date().toISOString(),
+      deal: mapCanonicalToDealUI(deal),
+    })),
+    next_cursor: wire?.next_cursor ?? null,
+  };
 }
 
-// Red dot watermark – client-only until server provides has_new
+// Red-dot watermark — client-only, see the note at the top of this file.
 export function getLastViewed(): Record<string, string> {
   if (typeof window === "undefined") return {};
   try {
@@ -235,7 +228,9 @@ export function setLastViewed(alertId: string) {
     const map = getLastViewed();
     map[alertId] = new Date().toISOString();
     window.localStorage.setItem(LAST_VIEWED, JSON.stringify(map));
-  } catch {}
+  } catch {
+    // Quota or private mode: the dot stays until reload. Not worth surfacing.
+  }
 }
 
 export function computeNewCount(matches: AlertMatch[], lastViewedIso: string | null): number {

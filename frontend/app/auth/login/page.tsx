@@ -14,13 +14,8 @@ interface AuthApiResponse {
   user?: {
     email: string;
     display_name: string | null;
+    onboarding_completed?: boolean;
   };
-}
-
-function getCsrfToken(): string | null {
-  if (typeof document === 'undefined') return null;
-  const match = document.cookie.match(/(?:^|;\s*)dealmate_csrf=([^;]+)/);
-  return match ? decodeURIComponent(match[1]) : null;
 }
 
 export default function LoginPage() {
@@ -71,7 +66,10 @@ export default function LoginPage() {
             email: data.user.email,
             displayName: data.user.display_name || data.user.email.split('@')[0],
           });
-          router.push(existing ? '/feed' : '/onboarding');
+          // The server knows whether onboarding is done; this browser's
+          // localStorage does not. Sending a returning user on a device they
+          // have not used before back through onboarding is the wrong default.
+          router.push(data.user.onboarding_completed ? '/feed' : '/onboarding');
           return;
         }
         // ok but no user — fall through to error handled below

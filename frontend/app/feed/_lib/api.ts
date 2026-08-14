@@ -59,10 +59,43 @@ export async function fetchFeedFromApi(opts: {
   }
 }
 
+/**
+ * Deals the signed-in user saved — `GET /v1/deals/saved`, feed-shaped.
+ *
+ * Filtering the loaded page client-side would only ever show saves that happen
+ * to be in the current 20 cards, which silently under-reports the moment the
+ * user has saved anything older. Returns null when signed out or unreachable so
+ * the caller can fall back to the client-side filter.
+ */
+export async function fetchSavedDeals(): Promise<FeedResponse["deals"] | null> {
+  try {
+    const res = await fetch(buildApiUrl("/v1/deals/saved?limit=50"), {
+      credentials: "include",
+      cache: "no-store",
+    });
+    if (!res.ok) return null;
+    const data = (await res.json()) as { deals?: FeedResponse["deals"] };
+    return Array.isArray(data.deals) ? data.deals : null;
+  } catch {
+    return null;
+  }
+}
+
 export async function sendEvents(events: EventPayload[]): Promise<{ accepted: number }> {
   // POST /v1/events accepts batches of <= 20. Mock just acknowledges.
   await new Promise((r) => setTimeout(r, 100));
   return { accepted: Math.min(events.length, 20) };
+}
+
+/**
+ * Record behavioural signals, preferring the real endpoint.
+ *
+ * Events are fire-and-forget by nature: the UI has already flipped the card
+ * optimistically, so a signed-out user or an unreachable API degrades to the
+ * local acknowledgement rather than surfacing an error nobody can act on.
+ */
+export async function recordEvents(events: EventPayload[]): Promise<{ accepted: number }> {
+  return (await sendEventsToApi(events)) ?? (await sendEvents(events));
 }
 
 export async function sendEventsToApi(events: EventPayload[], cookieHeader?: string): Promise<{ accepted: number } | null> {

@@ -17,7 +17,7 @@ import {
   isProfileComplete,
   saveProfile,
 } from '../../../lib/profile';
-import { buildApiUrl } from '../../../lib/api';
+import { buildApiUrl, fetchMe } from '../../../lib/api';
 
 type Mode = 'onboarding' | 'profile';
 
@@ -25,8 +25,54 @@ interface ProfileFormProps {
   mode: Mode;
 }
 
+/** The §6.1 taste profile as it comes off the wire — money is a decimal string. */
+interface TasteProfileWire {
+  categories?: string[];
+  attributes?: string[];
+  brands?: string[];
+  merchants?: string[];
+  price_range?: { min: string | null; max: string | null; currency: string };
+  budget_preference?: 'budget' | 'mid' | 'premium' | null;
+}
+
 function toggleValue(values: string[], value: string) {
   return values.includes(value) ? values.filter((item) => item !== value) : [...values, value];
+}
+
+function toNumber(value: string | null | undefined, fallback: number): number {
+  if (value == null) return fallback;
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? parsed : fallback;
+}
+
+/**
+ * Persist the digest opt-in and timezone (§6.7).
+ *
+ * Returns a message on failure rather than throwing: the taste profile has
+ * already saved by this point, and losing that confirmation because the digest
+ * call failed would misreport what actually happened.
+ */
+async function saveDigestPref(
+  csrf: string | null,
+  optedIn: boolean,
+  timezone: string,
+): Promise<string | null> {
+  try {
+    const res = await fetch(buildApiUrl('/v1/users/me/digest'), {
+      method: 'PUT',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(csrf ? { 'X-CSRF-Token': csrf } : {}),
+      },
+      credentials: 'include',
+      body: JSON.stringify({ opted_in: optedIn, timezone }),
+    });
+    if (res.ok) return null;
+    const data = await res.json().catch(() => ({}));
+    return data?.error?.message || `Digest preference not saved (${res.status}).`;
+  } catch {
+    return 'Digest preference not saved — could not reach the service.';
+  }
 }
 
 export function ProfileForm({ mode }: ProfileFormProps) {
@@ -37,6 +83,7 @@ export function ProfileForm({ mode }: ProfileFormProps) {
   const [error, setError] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [attrInput, setAttrInput] = useState('');
+  const [digestPreview, setDigestPreview] = useState<string | null>(null);
   const [categoryOptions, setCategoryOptions] = useState(CATEGORY_OPTIONS);
   const [merchantOptions, setMerchantOptions] = useState(MERCHANT_OPTIONS);
   const [attributeOptions, setAttributeOptions] = useState(ATTRIBUTE_OPTIONS);
@@ -45,6 +92,41 @@ export function ProfileForm({ mode }: ProfileFormProps) {
     const existing = getProfile();
     // eslint-disable-next-line react-hooks/set-state-in-effect -- hydrate client-only localStorage profile after mount
     setProfile(buildProfile({ ...existing, timezone: existing?.timezone || getLocalTimezone() }));
+  }, []);
+
+  // localStorage only knows what this browser has typed. The server is the
+  // record — without this, signing in somewhere new renders an empty form over
+  // a profile that exists, and saving it would overwrite the real one.
+  useEffect(() => {
+    let cancelled = false;
+    async function loadSavedTaste() {
+      const me = await fetchMe();
+      if (cancelled || !me) return;
+      const saved = (me.taste_profile ?? {}) as TasteProfileWire;
+      setProfile((current) =>
+        buildProfile({
+          ...current,
+          email: me.user.email,
+          displayName: me.user.display_name || current.displayName,
+          // §6.7 lives on its own endpoint but arrives in the same bootstrap
+          // read, so the checkbox reflects what the server has.
+          digestOptIn: me.digest_pref?.opted_in ?? current.digestOptIn,
+          timezone: me.digest_pref?.timezone || current.timezone,
+          categories: saved.categories ?? current.categories,
+          attributes: saved.attributes ?? current.attributes,
+          brands: saved.brands ?? current.brands,
+          merchants: saved.merchants ?? current.merchants,
+          priceMin: toNumber(saved.price_range?.min, current.priceMin),
+          priceMax: toNumber(saved.price_range?.max, current.priceMax),
+          budgetPreference: saved.budget_preference ?? current.budgetPreference,
+          createdAt: current.createdAt,
+        }),
+      );
+    }
+    void loadSavedTaste();
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   // Wire chips to backend taxonomy/merchants allowlists (T283887743) with hardcoded fallback
@@ -177,8 +259,12 @@ export function ProfileForm({ mode }: ProfileFormProps) {
         const msg = data?.error?.message || `Taste save failed (${res.status})`;
         throw new Error(msg);
       }
+      // The digest toggle and timezone live on their own endpoint (§6.7). Saving
+      // the taste profile and leaving the checkbox in localStorage would mean
+      // the switch appears to work and never sends anything.
+      const digestError = await saveDigestPref(csrf, profile.digestOptIn, profile.timezone);
       saveProfile(profile);
-      setMessage('Taste profile saved.');
+      setMessage(digestError ? `Taste profile saved. ${digestError}` : 'Taste profile and digest preference saved.');
       if (mode === 'onboarding') router.push('/feed');
     } catch (e) {
       saveProfile(profile);
@@ -191,6 +277,50 @@ export function ProfileForm({ mode }: ProfileFormProps) {
       }
     } finally {
       setIsSubmitting(false);
+    }
+  }
+
+  async function handlePreviewDigest() {
+    setDigestPreview('checking…');
+    try {
+      const res = await fetch(buildApiUrl('/v1/digest/preview'), {
+        credentials: 'include',
+        cache: 'no-store',
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data?.error?.message || `Preview failed (${res.status})`);
+      // `would_send: false` with a reason is a normal answer (§6.7), not an
+      // error — a thin week is skipped rather than mailed empty.
+      setDigestPreview(
+        data.would_send
+          ? `${data.deals.length} deals would be sent. ${data.reason ?? ''}`.trim()
+          : data.reason || 'Would not send this week.',
+      );
+    } catch (e) {
+      setDigestPreview(e instanceof Error ? e.message : 'Could not load the preview.');
+    }
+  }
+
+  async function handleRecompute() {
+    setError('');
+    setMessage('Refreshing your ranking…');
+    try {
+      const csrf = getCsrfToken();
+      const res = await fetch(buildApiUrl('/v1/users/me/taste/recompute'), {
+        method: 'POST',
+        headers: csrf ? { 'X-CSRF-Token': csrf } : {},
+        credentials: 'include',
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data?.error?.message || `Recompute failed (${res.status})`);
+      setMessage(
+        data.vector_updated
+          ? 'Ranking refreshed from your recent saves and votes.'
+          : 'Nothing to refresh yet — save the profile first.',
+      );
+    } catch (e) {
+      setMessage('');
+      setError(e instanceof Error ? e.message : 'Could not refresh the ranking.');
     }
   }
 
@@ -395,6 +525,16 @@ export function ProfileForm({ mode }: ProfileFormProps) {
                     className="h-11 rounded-2xl border border-border bg-white px-3 text-sm outline-none focus:border-fb"
                   />
                 </label>
+                <div className="mt-4 flex flex-wrap items-center gap-3">
+                  <button
+                    type="button"
+                    onClick={handlePreviewDigest}
+                    className="rounded-full border border-border bg-white px-4 py-2 text-xs font-semibold text-ink hover:border-fb/40"
+                  >
+                    Preview this week&apos;s digest
+                  </button>
+                  {digestPreview && <span className="text-xs text-ink-secondary">{digestPreview}</span>}
+                </div>
               </div>
             </section>
 
@@ -426,6 +566,17 @@ export function ProfileForm({ mode }: ProfileFormProps) {
             <div className="flex flex-wrap gap-3">
               <button disabled={isSubmitting} className="rounded-full bg-fb px-6 py-3 text-sm font-bold text-white shadow-[0_3px_12px_rgba(8,102,255,0.28)] hover:bg-fb-hover disabled:opacity-65">
                 {isSubmitting ? 'Saving…' : 'Save profile'}
+              </button>
+              <button
+                type="button"
+                onClick={handleRecompute}
+                className="rounded-full border border-border bg-white px-6 py-3 text-sm font-bold text-ink hover:border-fb/40"
+                // §F5: the nudge job runs nightly. This folds recent saves and
+                // votes into the ranking now, so the behavioural loop is
+                // visible without waiting for 02:00 UTC.
+                title="Fold your recent saves and votes into the feed ranking now"
+              >
+                Refresh my ranking
               </button>
             </div>
           </form>

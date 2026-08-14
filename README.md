@@ -51,6 +51,32 @@ Top-level folders:
 
 ## Quick start
 
+One command brings up the database, applies migrations, seeds demo data, and runs
+both servers. It is safe to re-run — every step is idempotent.
+
+```bash
+./scripts/dev.sh
+```
+
+| | |
+| --- | --- |
+| UI | <http://localhost:3000> |
+| API | <http://localhost:8000> |
+| API docs | <http://localhost:8000/docs> |
+| Demo login | `demo@example.com` / `dealmate-demo` |
+
+Ctrl-C stops both servers; logs stream to `.dev-logs/`. Other subcommands:
+
+```bash
+./scripts/dev.sh setup      # install and migrate, start nothing
+./scripts/dev.sh backend    # just the API, in the foreground
+./scripts/dev.sh frontend   # just the UI, in the foreground
+./scripts/dev.sh seed       # re-seed demo deals and the demo account
+./scripts/dev.sh reset      # drop the database volume and rebuild from zero
+```
+
+Requires Docker, Python 3.12+ and Node 20+. Prefer to drive it by hand:
+
 ```bash
 cp .env.example .env
 
@@ -64,15 +90,64 @@ source .venv/bin/activate
 pip install -r requirements.txt -r backend/requirements.txt
 
 alembic -c backend/alembic.ini upgrade head     # 20 tables, 9 enums, seeded taxonomy
+python backend/scripts/seed_dev_data.py         # demo account + 24 published deals
 uvicorn backend.app.main:app --reload --port 8000
+
+# frontend, in a second shell
+echo 'NEXT_PUBLIC_API_BASE=http://localhost:8000' > frontend/.env.local
+cd frontend && npm install && npm run dev
 
 # ingestion prototype
 python features/ingestion/backend/fetch_feed.py slickdeals_frontpage
 ```
 
-Interactive API docs at `http://localhost:8000/docs`.
+### Demo data
 
-The frontend setup is intentionally left to the existing Next.js UI branch so this scaffold does not conflict with Katherine's PR.
+Migration `0003` seeds reference data only — taxonomy, brands, the merchant
+allowlist — because reference data is part of the schema and sample content is
+not. `backend/scripts/seed_dev_data.py` adds the rest: 24 published deals across
+nine categories, a demo account whose taste profile is already filled in, and
+two alerts with real matches, so every path is visible without first clicking
+through onboarding.
+
+The seeded alerts are backdated ahead of the seeded deals and then run through
+the same matcher the publish path uses — the matches are real rows, not
+fixtures. Alerts are `new_deals_only` (§6.6), so one you create now correctly
+matches nothing until the next publish.
+
+Sign up with a new account instead and you get the honest cold-start path:
+`personalization: fallback_popular`, `needs_onboarding: true`, and `why_for_you`
+null on every card until onboarding is completed.
+
+Note that `AUTH_COOKIE_SECURE=0` in `.env.example`. The session cookie is
+`Secure` by default and browsers drop those over plain http, so local dev turns
+it off — nothing else should.
+
+### What is wired
+
+All 31 public operations in §6.1–6.7 are implemented against the database, and
+29 of them are reachable from the UI. The two that are not are
+`GET`/`POST /v1/digest/unsubscribe`, which are email-footer link targets — the
+in-app toggle opts out through `PUT /v1/users/me/digest` instead.
+
+Three §6.8 internal operations are still fixtures, and the `x-dealmate-implementation`
+marker in `openapi/openapi.yaml` is the authoritative list (a test pins it):
+
+| Operation | Why |
+| --- | --- |
+| `POST /internal/digest/run` | No scheduler exists. `GET /v1/digest/preview` reports honestly on what a send *would* contain. |
+| `POST /internal/taste/recompute` | The nightly nudge job. The per-user `POST /v1/users/me/taste/recompute` is real and does the same work on demand. |
+| `GET /internal/export/corrections` | The research export. `correction_events` is being written for real; only the export shape is unbuilt. |
+
+Two behaviours worth knowing about because they look like bugs and are not:
+
+- **Extraction is a stub.** `EXTRACTION_STUB=1` means no model is called, so
+  every submitted URL extracts to the same reference TV with confidence scores
+  derived from the deal id. The submit → correct → publish flow around it is
+  real, and corrections are written to `correction_events` as labelled pairs.
+- **`If-Unmodified-Since` is second-resolution.** Two writes to the same deal
+  inside one second both succeed. Human review is seconds apart and is caught;
+  closing the sub-second window needs a real ETag, which is a contract change.
 
 ## API contract
 
@@ -86,8 +161,10 @@ python backend/scripts/export_openapi.py --check    # what CI runs
 ```
 
 Endpoints marked `x-dealmate-implementation: contract-only` have final request and response
-shapes but return reference fixtures — the behaviour behind them lands in Weeks 2–3. Frontend
-work can build against them today. `GET /v1/taxonomy` and `GET /v1/merchants` are real.
+shapes but return reference fixtures. The marker is the authoritative list of what is still a
+fixture and `test_only_the_unbuilt_jobs_remain_contract_only` pins it, so grep the spec rather
+than guessing from behaviour — and a handler cannot quietly stay a fixture after its feature
+ships. Three §6.8 jobs remain; see [What is wired](#what-is-wired).
 
 ## Database
 

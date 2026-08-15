@@ -43,6 +43,7 @@ from features.deals.backend.service import (
 from features.deals.backend.taxonomy import CATEGORY_SLUGS
 from features.deals.backend.taxonomy import MERCHANTS as MERCHANT_SEED
 from features.feed.backend.models import UserDealState
+from features.profile.backend.embedding import embed_deal
 
 router = APIRouter(prefix="/v1/deals", tags=["deals"])
 
@@ -466,6 +467,17 @@ def publish_deal(
     deal.confirmed_critical = True
     deal.reviewed_by = user.id if user else None
     deal.reviewed_at = now
+    # Embedded at publish, per the column comment — and at publish rather than
+    # at submit because the reviewer's corrections are part of what the deal
+    # means. Same space as the taste vectors, so `<=>` can compare them.
+    deal.embedding = embed_deal(  # type: ignore[assignment]
+        deal.title,
+        deal.category_slug,
+        list(deal.attributes or []),
+        deal.brand_slug,
+        deal.merchant_id,
+        deal.description,
+    )
     db.flush()
 
     # §6.6: alerts are new_deals_only, so publish is the moment they can fire.

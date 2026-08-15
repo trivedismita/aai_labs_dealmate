@@ -9,13 +9,20 @@ Two paths, one response shape:
 Both are non-empty whenever any published deal exists, which is what makes
 "skippable onboarding" and "immediately receive a non-empty feed" compatible.
 
-The re-score is arithmetic over taxonomy overlap, not a model. §11 Q3 has not
-settled the embedding dimension, and the placeholder embedding in
-`features/profile/backend/embedding.py` is a hash of the slug set — cosine
-between a taste vector and a deal vector built that way carries no signal, so
-ranking on it would be theatre. Overlap scoring is explainable, testable, and
-produces the `why_for_you` string as a by-product rather than as a separate
-after-the-fact rationalisation.
+Retrieval and ranking are separate jobs, done by different mechanisms:
+
+- **Recall** is pgvector. `ORDER BY embedding <=> taste_vector LIMIT 200` pulls
+  the candidate set, because a vector generalises past exact taxonomy matches.
+  That matters with real data: most ingested deals land in the catch-all
+  `electronics` category, so slug equality cannot separate them.
+- **Ranking** is deterministic arithmetic over taxonomy overlap. It is
+  explainable, testable, and produces the `why_for_you` string as a by-product
+  rather than as a separate after-the-fact rationalisation — §8.5 forbids model
+  jargon reaching the DOM, and a cosine score cannot explain itself to a user.
+
+A profile with no taste vector, or a database with no embeddings yet, falls back
+to recency for recall and popularity for ranking. Both paths return the same
+shape.
 """
 
 from __future__ import annotations
@@ -49,11 +56,6 @@ from features.profile.backend.models import TasteProfile
 #: keeps the whole ranking in one process where it can be reasoned about.
 MAX_CANDIDATES = 200
 
-#: Images are served from an object store keyed by `deals.image_key` (§3.5).
-#: Local seed data stores an absolute https URL in that column instead, so the
-#: deals have pictures without an object store to run — hence the passthrough.
-IMAGE_CDN_BASE = "https://cdn.dealmate/img"
-
 # Score weights. Ordered by how strong a signal each is about intent: picking a
 # category is a deliberate statement, a merchant is a mild preference.
 W_CATEGORY = 4.0
@@ -64,10 +66,20 @@ W_MERCHANT = 1.0
 W_IN_BUDGET = 2.5
 W_OVER_BUDGET = -2.0
 W_DISCOUNT = 1.5
+#: Cosine similarity, already in [-1, 1]. Weighted to sit between a category
+#: match and an attribute match: strong enough to surface a semantically close
+#: deal the taxonomy missed, not strong enough to outrank an explicit choice.
+W_SIMILARITY = 3.0
+
+
+#: Images are served from an object store keyed by `deals.image_key` (§3.5).
+#: Local seed data stores an absolute https URL in that column instead, so the
+#: deals have pictures without an object store to run — hence the passthrough.
+IMAGE_CDN_BASE = "https://cdn.dealmate/img"
 
 
 def image_url_for(deal: DealModel) -> str | None:
-    """The wire `image_url`, derived from `image_key`.
+    """The wire `image_url`, derived from `image_key` (§3.5).
 
     `image_source_url` is deliberately never used here: it is provenance, and
     merchant CDNs block hotlinking, so rendering it would give broken images.
@@ -90,21 +102,52 @@ def load_feed(
     taste = _taste_for(db, user)
     hidden = _hidden_deal_ids(db, user)
 
-    candidates = db.execute(
-        sa.select(DealModel, MerchantModel)
-        .join(MerchantModel, MerchantModel.id == DealModel.merchant_id)
-        .where(DealModel.status == "published")
-        .order_by(DealModel.published_at.desc().nullslast())
-        .limit(MAX_CANDIDATES)
-    ).all()
-    candidates = [(d, m) for d, m in candidates if d.deal_id not in hidden]
-
     personalized = taste is not None and bool(taste.categories or taste.merchants)
+
+    use_vector = (
+        personalized and taste is not None and taste.taste_vector is not None
+    )
+
+    if use_vector:
+        assert taste is not None
+        # Selected, not just ordered on. Below MAX_CANDIDATES every deal is a
+        # candidate anyway, so ordering by distance alone would leave the vector
+        # with no effect on what anyone actually sees — the whole corpus goes
+        # into the re-score either way. Carrying the similarity through as a
+        # score term is what makes it matter at any corpus size, and it is what
+        # lets a behavioural nudge (§F5) change the ranking rather than just
+        # the candidate set.
+        similarity = (
+            1 - DealModel.embedding.cosine_distance(taste.taste_vector)
+        ).label("similarity")
+        query = (
+            sa.select(DealModel, MerchantModel, similarity)
+            .join(MerchantModel, MerchantModel.id == DealModel.merchant_id)
+            .where(DealModel.status == "published")
+            # nullslast: a deal published before embeddings existed has none. It
+            # still belongs in the candidate set, just behind everything scored.
+            .order_by(sa.desc(similarity).nullslast())
+        )
+    else:
+        query = (
+            sa.select(DealModel, MerchantModel, sa.literal(0.0).label("similarity"))
+            .join(MerchantModel, MerchantModel.id == DealModel.merchant_id)
+            .where(DealModel.status == "published")
+            .order_by(DealModel.published_at.desc().nullslast())
+        )
+
+    rows = db.execute(query.limit(MAX_CANDIDATES)).all()
+    candidates = [
+        (deal, merchant, float(sim or 0.0))
+        for deal, merchant, sim in rows
+        if deal.deal_id not in hidden
+    ]
+
     if personalized:
         assert taste is not None
         ranked = sorted(
             candidates,
-            key=lambda row: (-_score(row[0], taste), _published_key(row[0])),
+            key=lambda row: (-_score(row[0], taste, row[2]), _published_key(row[0])),
         )
     else:
         # Popularity, not recency: a brand-new deal nobody has engaged with is a
@@ -120,7 +163,7 @@ def load_feed(
         encode_cursor({"i": start + limit}) if start + limit < len(ranked) else None
     )
 
-    states = _viewer_states(db, user, [deal.deal_id for deal, _ in page])
+    states = _viewer_states(db, user, [deal.deal_id for deal, _, _ in page])
     labels = _display_labels(db) if personalized else {}
 
     deals = [
@@ -130,7 +173,7 @@ def load_feed(
             state=states.get(deal.deal_id),
             why=_why_for_you(deal, taste, labels) if personalized else None,
         )
-        for deal, merchant in page
+        for deal, merchant, _similarity in page
     ]
 
     return FeedResponse(
@@ -204,8 +247,11 @@ def to_feed_deal(
 # --------------------------------------------------------------------------- #
 
 
-def _score(deal: DealModel, taste: TasteProfile) -> float:
-    score = 0.0
+def _score(deal: DealModel, taste: TasteProfile, similarity: float = 0.0) -> float:
+    # Vector similarity and taxonomy overlap answer different questions —
+    # "does this resemble what they engage with" and "is this what they asked
+    # for" — so both contribute and neither alone decides.
+    score = W_SIMILARITY * similarity
     categories = set(taste.categories or [])
     if deal.category_slug in categories:
         score += W_CATEGORY

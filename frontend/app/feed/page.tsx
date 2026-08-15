@@ -4,8 +4,7 @@ import { FeedClient } from "./_components/FeedClient";
 import { ErrorState } from "./_components/FeedStates";
 import type { FeedResponse, FeedTab } from "./_lib/types";
 import { cookies } from "next/headers";
-import Link from "next/link";
-import { UserMenu } from "../../components/UserMenu";
+import { AppHeader } from "../../components/AppHeader";
 
 export const dynamic = "force-dynamic";
 
@@ -36,39 +35,7 @@ export default async function FeedPage({ searchParams }: PageProps<"/feed">) {
 
   return (
     <div className="min-h-screen">
-      {/* Header: wordmark + nav + avatar (final mock F) */}
-      <header className="sticky top-0 z-40 h-14 border-b border-border bg-white/80 backdrop-blur-xl">
-        <div className="mx-auto flex h-full w-full max-w-[1440px] items-center justify-between px-4 md:px-6">
-          <div className="flex items-center gap-8">
-            <span className="font-display text-[22px] font-bold tracking-tight">
-              <span className="text-fb">deal</span>
-              <span className="text-ink">mate</span>
-            </span>
-            <nav className="hidden items-center gap-1 md:flex" aria-label="Primary">
-              <Link
-                href="/feed"
-                aria-current="page"
-                className="rounded-full bg-ink px-3.5 py-1.5 text-sm font-semibold text-white"
-              >
-                Feed
-              </Link>
-              <Link
-                href="/deals/submit"
-                className="rounded-full px-3.5 py-1.5 text-sm font-semibold text-ink-secondary hover:bg-white hover:text-ink"
-              >
-                Submit
-              </Link>
-              <Link
-                href="/profile"
-                className="rounded-full px-3.5 py-1.5 text-sm font-semibold text-ink-secondary hover:bg-white hover:text-ink"
-              >
-                Profile
-              </Link>
-            </nav>
-          </div>
-          <UserMenu />
-        </div>
-      </header>
+      <AppHeader active="feed" />
 
       <main className="mx-auto w-full max-w-[1440px] px-4 py-5 md:px-6 md:py-6">
         {feed ? (

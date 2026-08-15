@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
-import { DealmateWordmark } from "../../../components/DealmateWordmark";
+import { AppHeader } from "../../../components/AppHeader";
 import { buildApiUrl } from "../../../lib/api";
 
 function getCsrfToken(): string {
@@ -360,29 +360,7 @@ export default function DealsSubmitPage() {
 
   return (
     <div className="min-h-screen">
-      {/* Light header — matches feed + auth wordmark (white bg, logo) */}
-      <header className="sticky top-0 z-40 h-14 border-b border-border bg-white/80 backdrop-blur-xl">
-        <div className="mx-auto flex h-full w-full max-w-[1440px] items-center justify-between px-4 md:px-6">
-          <div className="flex items-center gap-8">
-            <DealmateWordmark href="/feed" />
-            <nav className="hidden items-center gap-1 md:flex" aria-label="Primary">
-              <Link href="/feed" className="rounded-full px-3.5 py-1.5 text-sm font-semibold text-ink-secondary hover:bg-white hover:text-ink">
-                Feed
-              </Link>
-              <Link href="/deals/submit" aria-current="page" className="rounded-full bg-ink px-3.5 py-1.5 text-sm font-semibold text-white">
-                Submit
-              </Link>
-              <Link href="/alerts" className="rounded-full px-3.5 py-1.5 text-sm font-semibold text-ink-secondary hover:bg-white hover:text-ink">
-                Alerts
-              </Link>
-            </nav>
-          </div>
-          <div className="flex items-center gap-3">
-            <span className="hidden text-xs font-medium text-ink-secondary md:inline">Beta · taste profile: electronics, value-tier</span>
-            <div className="flex h-8 w-8 items-center justify-center rounded-full bg-fb text-sm font-bold text-white" aria-label="Account">M</div>
-          </div>
-        </div>
-      </header>
+      <AppHeader active="submit" />
 
       <main className="mx-auto w-full max-w-[1280px] px-4 py-6 md:px-6 md:py-8">
         <div className="max-w-[960px]">

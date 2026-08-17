@@ -29,12 +29,15 @@ from features.auth.backend.session import CsrfHeader, SessionContext, check_csrf
 from features.deals.backend.models import Deal as DealModel
 from features.feed.backend.fixtures import example_feed_deal
 from features.feed.backend.models import BehavioralEvent, UserDealState
+from features.feed.backend.collab import find_similar_users, get_collab_deals
 from features.feed.backend.schemas import (
     BehavioralEventIn,
+    CollabDealOut,
     EventsRequest,
     EventsResponse,
     FeedResponse,
     RejectedEvent,
+    SimilarUserOut,
 )
 from features.feed.backend.service import load_feed
 
@@ -93,6 +96,79 @@ def get_feed(
     return feed
 
 
+@router.get(
+    "/users/me/similar",
+    response_model=list[SimilarUserOut],
+    summary="Find similar users by taste overlap",
+    description=(
+        "Collaborative filtering V1: Jaccard over taste slugs (categories 0.4, "
+        "brands 0.2, merchants 0.2, attributes 0.1, price IoU 0.1) + behavioral "
+        "co-save Jaccard (0.3) + optional cosine boost. Only returns display_name "
+        "and overlap, never email or raw vector. Used to power Following tab "
+        "'People like you'. Rate limit: 60/min/user."
+    ),
+    responses=responses(401, 422, 429),
+)
+def get_similar_users(
+    context: SessionContext,
+    db: Annotated[Session, Depends(get_session)],
+    limit: int = 10,
+) -> list[SimilarUserOut]:
+    _, user = context
+    if user is None:
+        return []
+    similar = find_similar_users(db, user.id, limit=limit)
+    return [
+        SimilarUserOut(
+            user_id=u.user_id,
+            display_name=u.display_name,
+            similarity=u.similarity,
+            shared_categories=u.shared_categories,
+            shared_brands=u.shared_brands,
+            shared_merchants=u.shared_merchants,
+            taste_overlap=u.taste_overlap,
+            behavioral_overlap=u.behavioral_overlap,
+            saved_count=u.saved_count,
+        )
+        for u in similar
+    ]
+
+
+@router.get(
+    "/feed/collab",
+    response_model=list[CollabDealOut],
+    summary="Deals saved by similar users",
+    description=(
+        "Returns deals that similar users saved/voted but current user hasn't "
+        "hidden/saved, ordered by save_count desc. For Following tab and "
+        "social proof in feed. Privacy: only deal_id + counts, no user emails."
+    ),
+    responses=responses(401, 422, 429),
+)
+def get_collab_feed(
+    context: SessionContext,
+    db: Annotated[Session, Depends(get_session)],
+    limit: int = 20,
+) -> list[CollabDealOut]:
+    _, user = context
+    if user is None:
+        return []
+    similar = find_similar_users(db, user.id, limit=10)
+    if not similar:
+        return []
+    sim_ids = [u.user_id for u in similar]
+    collab = get_collab_deals(db, user.id, sim_ids, limit=limit)
+    return [
+        CollabDealOut(
+            deal_id=cd.deal_id,
+            save_count=cd.save_count,
+            voter_count=cd.voter_count,
+            similar_user_ids=cd.similar_user_ids,
+        )
+        for cd in collab
+    ]
+
+
 @router.post(
     "/events",
     status_code=status.HTTP_202_ACCEPTED,
@@ -126,7 +202,9 @@ def record_events(
         return EventsResponse(
             accepted=0,
             rejected=[
-                RejectedEvent(client_event_id=e.client_event_id, reason="UNAUTHENTICATED")
+                RejectedEvent(
+                    client_event_id=e.client_event_id, reason="UNAUTHENTICATED"
+                )
                 for e in payload.events
             ],
         )

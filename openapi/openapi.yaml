@@ -820,6 +820,113 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+  /v1/users/me/similar:
+    get:
+      tags:
+      - feed
+      summary: Find similar users by taste overlap
+      description: 'Collaborative filtering V1: Jaccard over taste slugs (categories 0.4, brands 0.2,
+        merchants 0.2, attributes 0.1, price IoU 0.1) + behavioral co-save Jaccard (0.3) + optional cosine
+        boost. Only returns display_name and overlap, never email or raw vector. Used to power Following
+        tab ''People like you''. Rate limit: 60/min/user.'
+      operationId: get_similar_users_v1_users_me_similar_get
+      parameters:
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          default: 10
+          title: Limit
+      - name: dealmate_session
+        in: cookie
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Dealmate Session
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/SimilarUserOut'
+                title: Response Get Similar Users V1 Users Me Similar Get
+        '401':
+          description: Not authenticated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '422':
+          description: Validation failure
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '429':
+          description: Rate limited — see Retry-After
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /v1/feed/collab:
+    get:
+      tags:
+      - feed
+      summary: Deals saved by similar users
+      description: 'Returns deals that similar users saved/voted but current user hasn''t hidden/saved,
+        ordered by save_count desc. For Following tab and social proof in feed. Privacy: only deal_id
+        + counts, no user emails.'
+      operationId: get_collab_feed_v1_feed_collab_get
+      parameters:
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          default: 20
+          title: Limit
+      - name: dealmate_session
+        in: cookie
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Dealmate Session
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/CollabDealOut'
+                title: Response Get Collab Feed V1 Feed Collab Get
+        '401':
+          description: Not authenticated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '422':
+          description: Validation failure
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '429':
+          description: Rate limited — see Retry-After
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
   /v1/events:
     post:
       tags:
@@ -1861,6 +1968,30 @@ components:
       - slug
       - label
       title: CategoryOut
+    CollabDealOut:
+      properties:
+        deal_id:
+          type: string
+          format: uuid
+          title: Deal Id
+        save_count:
+          type: integer
+          title: Save Count
+        voter_count:
+          type: integer
+          title: Voter Count
+        similar_user_ids:
+          items:
+            type: string
+            format: uuid
+          type: array
+          title: Similar User Ids
+      type: object
+      required:
+      - deal_id
+      - save_count
+      - voter_count
+      title: CollabDealOut
     CreateAlertRequest:
       properties:
         raw_nl_input:
@@ -2326,6 +2457,7 @@ components:
           enum:
           - taste_vector
           - fallback_popular
+          - taste_vector_collab
           title: Personalization
         needs_onboarding:
           type: boolean
@@ -2340,6 +2472,18 @@ components:
           - type: string
           - type: 'null'
           title: Next Cursor
+        similar_users:
+          items:
+            $ref: '#/components/schemas/SimilarUserOut'
+          type: array
+          title: Similar Users
+          description: Top similar users by taste Jaccard + behavioral overlap
+        collab_deals:
+          items:
+            $ref: '#/components/schemas/CollabDealOut'
+          type: array
+          title: Collab Deals
+          description: Deals saved by similar users not yet seen by current user
       type: object
       required:
       - personalization
@@ -2664,6 +2808,66 @@ components:
       - paid
       - unknown
       title: ShippingKind
+    SimilarUserOut:
+      properties:
+        user_id:
+          type: string
+          format: uuid
+          title: User Id
+        display_name:
+          type: string
+          title: Display Name
+          examples:
+          - Alex
+        similarity:
+          type: number
+          maximum: 1.0
+          minimum: 0.0
+          title: Similarity
+          examples:
+          - 0.82
+        shared_categories:
+          items:
+            type: string
+          type: array
+          title: Shared Categories
+        shared_brands:
+          items:
+            type: string
+          type: array
+          title: Shared Brands
+        shared_merchants:
+          items:
+            type: string
+          type: array
+          title: Shared Merchants
+        taste_overlap:
+          type: number
+          maximum: 1.0
+          minimum: 0.0
+          title: Taste Overlap
+        behavioral_overlap:
+          type: number
+          maximum: 1.0
+          minimum: 0.0
+          title: Behavioral Overlap
+        saved_count:
+          type: integer
+          minimum: 0.0
+          title: Saved Count
+      type: object
+      required:
+      - user_id
+      - display_name
+      - similarity
+      - taste_overlap
+      - behavioral_overlap
+      - saved_count
+      title: SimilarUserOut
+      description: 'Returned by GET /v1/users/me/similar and included in feed for social proof.
+
+
+        Privacy: only display_name + overlap, never email or raw vector.'
     TasteProfileOut:
       properties:
         version:
@@ -2949,6 +3153,18 @@ components:
           title: Display
           examples:
           - Electronics · TV · OLED · Under $1,500
+        similar_save_count:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Similar Save Count
+          description: How many similar users saved this
+        similar_user_names:
+          items:
+            type: string
+          type: array
+          title: Similar User Names
+          description: Anonymized display names for social proof
       type: object
       required:
       - display

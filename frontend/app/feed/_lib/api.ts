@@ -1,4 +1,4 @@
-import type { FeedResponse, EventPayload } from "./types";
+import type { FeedResponse, EventPayload, SimilarUser, CollabDeal } from "./types";
 import { MOCK_DEALS } from "./mockDeals";
 import { buildApiUrl } from "../../../lib/api";
 
@@ -76,6 +76,34 @@ export async function fetchSavedDeals(): Promise<FeedResponse["deals"] | null> {
     if (!res.ok) return null;
     const data = (await res.json()) as { deals?: FeedResponse["deals"] };
     return Array.isArray(data.deals) ? data.deals : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function fetchSimilarUsers(limit = 10): Promise<SimilarUser[] | null> {
+  try {
+    const res = await fetch(buildApiUrl(`/v1/users/me/similar?limit=${limit}`), {
+      credentials: "include",
+      cache: "no-store",
+    });
+    if (!res.ok) return null;
+    const data = (await res.json()) as SimilarUser[];
+    return Array.isArray(data) ? data : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function fetchCollabDeals(limit = 20): Promise<CollabDeal[] | null> {
+  try {
+    const res = await fetch(buildApiUrl(`/v1/feed/collab?limit=${limit}`), {
+      credentials: "include",
+      cache: "no-store",
+    });
+    if (!res.ok) return null;
+    const data = (await res.json()) as CollabDeal[];
+    return Array.isArray(data) ? data : null;
   } catch {
     return null;
   }

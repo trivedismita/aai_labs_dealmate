@@ -34,11 +34,18 @@ from features.deals.backend.models import Category as CategoryModel
 from features.deals.backend.models import Deal as DealModel
 from features.deals.backend.models import Merchant as MerchantModel
 from features.deals.backend.schemas import DealMerchant, DealStats
+from features.feed.backend.collab import (
+    collab_boost_map,
+    find_similar_users,
+    get_collab_deals,
+)
 from features.feed.backend.models import UserDealState
 from features.feed.backend.schemas import (
+    CollabDealOut,
     FeedDeal,
     FeedPrice,
     FeedResponse,
+    SimilarUserOut,
     ViewerState,
     WhyForYou,
 )
@@ -86,7 +93,13 @@ def load_feed(
     limit: int,
     cursor: str | None,
 ) -> FeedResponse:
-    """Rank and page the published feed for `user` (or anonymously)."""
+    """Rank and page the published feed for `user` (or anonymously).
+
+    Extended with people-based collab:
+    - find similar users by taste Jaccard + behavioral co-save
+    - boost deals saved by similar users via log(1+count) * W_COLLAB
+    - include similar_users + collab_deals for Following tab social proof
+    """
     taste = _taste_for(db, user)
     hidden = _hidden_deal_ids(db, user)
 
@@ -100,11 +113,35 @@ def load_feed(
     candidates = [(d, m) for d, m in candidates if d.deal_id not in hidden]
 
     personalized = taste is not None and bool(taste.categories or taste.merchants)
+
+    # People-based collab — only for signed-in personalized users (privacy + perf)
+    similar_users_raw = []
+    collab_deals_raw = []
+    boost_map: dict[uuid.UUID, float] = {}
+    if personalized and user is not None:
+        try:
+            similar_users_raw = find_similar_users(db, user.id, limit=10)
+            if similar_users_raw:
+                sim_ids = [u.user_id for u in similar_users_raw]
+                collab_deals_raw = get_collab_deals(db, user.id, sim_ids, limit=20)
+                boost_map = collab_boost_map(collab_deals_raw)
+        except Exception:
+            # never break feed on collab failure — graceful degrade to taste-only
+            similar_users_raw = []
+            collab_deals_raw = []
+            boost_map = {}
+
     if personalized:
         assert taste is not None
+
+        def _final_score(deal: DealModel) -> float:
+            base = _score(deal, taste)
+            collab = boost_map.get(deal.deal_id, 0.0)
+            return base + collab
+
         ranked = sorted(
             candidates,
-            key=lambda row: (-_score(row[0], taste), _published_key(row[0])),
+            key=lambda row: (-_final_score(row[0]), _published_key(row[0])),
         )
     else:
         # Popularity, not recency: a brand-new deal nobody has engaged with is a
@@ -123,23 +160,63 @@ def load_feed(
     states = _viewer_states(db, user, [deal.deal_id for deal, _ in page])
     labels = _display_labels(db) if personalized else {}
 
+    # Map deal_id → collab deal for why_for_you enrichment
+    collab_by_id = {cd.deal_id: cd for cd in collab_deals_raw}
+
     deals = [
         to_feed_deal(
             deal,
             merchant,
             state=states.get(deal.deal_id),
-            why=_why_for_you(deal, taste, labels) if personalized else None,
+            why=_why_for_you(
+                deal,
+                taste,
+                labels,
+                collab=collab_by_id.get(deal.deal_id),
+                similar_users=similar_users_raw,
+            )
+            if personalized
+            else None,
         )
         for deal, merchant in page
     ]
 
+    similar_out = [
+        SimilarUserOut(
+            user_id=u.user_id,
+            display_name=u.display_name,
+            similarity=u.similarity,
+            shared_categories=u.shared_categories,
+            shared_brands=u.shared_brands,
+            shared_merchants=u.shared_merchants,
+            taste_overlap=u.taste_overlap,
+            behavioral_overlap=u.behavioral_overlap,
+            saved_count=u.saved_count,
+        )
+        for u in similar_users_raw
+    ]
+
+    collab_out = [
+        CollabDealOut(
+            deal_id=cd.deal_id,
+            save_count=cd.save_count,
+            voter_count=cd.voter_count,
+            similar_user_ids=cd.similar_user_ids,
+        )
+        for cd in collab_deals_raw
+    ]
+
     return FeedResponse(
-        personalization="taste_vector" if personalized else "fallback_popular",
+        personalization="taste_vector_collab"
+        if (personalized and similar_users_raw)
+        else ("taste_vector" if personalized else "fallback_popular"),
         # Only a signed-in user can be mid-onboarding. A visitor has nothing to
         # complete yet, so nagging them would be noise.
         needs_onboarding=user is not None and not personalized,
         deals=deals,
         next_cursor=next_cursor,
+        similar_users=similar_out,
+        collab_deals=collab_out,
     )
 
 
@@ -245,17 +322,67 @@ def _popularity(deal: DealModel) -> float:
 
 
 def _why_for_you(
-    deal: DealModel, taste: TasteProfile | None, labels: dict[str, str]
+    deal: DealModel,
+    taste: TasteProfile | None,
+    labels: dict[str, str],
+    collab=None,
+    similar_users=None,
 ) -> WhyForYou:
     """§8.5: this string is rendered verbatim, so it is built from the taxonomy
-    labels the user chose — never from how the ranking works."""
+    labels the user chose — never from how the ranking works.
+
+    Extended with collab social proof: when deal was saved by similar users,
+    we append 'Saved by N people who love X' without exposing emails.
+    """
     assert taste is not None
-    matched_categories = [c for c in (taste.categories or []) if c == deal.category_slug]
+    matched_categories = [
+        c for c in (taste.categories or []) if c == deal.category_slug
+    ]
     matched_attributes = [
         a for a in (deal.attributes or []) if a in set(taste.attributes or [])
     ]
     matched_brand = (
         deal.brand_slug if deal.brand_slug in set(taste.brands or []) else None
+    )
+    in_budget = taste.price_max is not None and deal.price_current <= taste.price_max
+
+    parts = [_category_path(deal.category_slug, labels)]
+    parts += [_label(a, labels) for a in matched_attributes[:2]]
+    if matched_brand:
+        parts.append(_label(matched_brand, labels))
+    if in_budget:
+        parts.append(f"Under ${int(taste.price_max):,}")
+    elif deal.price_discount_pct:
+        parts.append(f"{deal.price_discount_pct}% off")
+
+    # Collab social proof
+    similar_save_count = None
+    similar_names: list[str] = []
+    if collab is not None:
+        similar_save_count = collab.save_count + collab.voter_count
+        if similar_users:
+            # map user_id → display_name for the similar users who saved this deal
+            id_to_name = {u.user_id: u.display_name for u in similar_users}
+            similar_names = [
+                id_to_name[uid] for uid in collab.similar_user_ids if uid in id_to_name
+            ][:2]
+            if similar_names and similar_save_count and similar_save_count >= 2:
+                parts.append(f"Saved by {similar_save_count} people like you")
+            elif similar_save_count and similar_save_count >= 1:
+                parts.append(
+                    f"Saved by {similar_names[0]} + {similar_save_count - 1} others"
+                    if similar_save_count > 1 and similar_names
+                    else "Popular with similar taste"
+                )
+
+    return WhyForYou(
+        matched_categories=matched_categories,
+        matched_attributes=matched_attributes,
+        matched_brand=matched_brand,
+        budget_match=in_budget,
+        display=" · ".join(part for part in parts if part),
+        similar_save_count=similar_save_count,
+        similar_user_names=similar_names,
     )
     in_budget = taste.price_max is not None and deal.price_current <= taste.price_max
 

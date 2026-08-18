@@ -25,30 +25,102 @@ from backend.app.core.config import get_settings
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    """Quick demo fix: auto-poll SlickDeals on startup so prod /feed shows live deals within 5 min of deploy.
+    """Continuous ingestion — polls SlickDeals (and other feeds) every SLICKDEALS_POLL_INTERVAL_SECONDS.
 
-    Uses same poll logic as POST /internal/ingest/rss/{feed_id}/poll.
-    Guarded by SLICKDEALS_ENABLED env (default on). Errors are logged, never crash startup.
+    Non-blocking background loop so App Runner health check passes. Guarded by SLICKDEALS_ENABLED.
+    Uses DB session per poll and runs blocking urllib in thread via to_thread.
     """
-    try:
-        settings = get_settings()
-        if settings.slickdeals_enabled:
-            from backend.app.db.session import get_sessionmaker
-            from features.ingestion.backend.api.v1.internal import poll_rss_feed
 
-            maker = get_sessionmaker()
-            db = maker()
+    async def _poll_loop():
+        import asyncio
+
+        # Let App Runner TCP health check pass first
+        await asyncio.sleep(10)
+        print("[ingestion] continuous poll loop started")
+
+        while True:
             try:
-                # Poll once at boot — TTL in DB prevents hammering on restarts
-                poll_rss_feed("slickdeals_frontpage", db=db)
+                from backend.app.db.session import get_sessionmaker
+                from features.ingestion.backend.api.v1.internal import poll_rss_feed
+                from features.ingestion.backend.models import RssFeed
+                import sqlalchemy as sa
+
+                settings = get_settings()
+                if not settings.slickdeals_enabled:
+                    await asyncio.sleep(60)
+                    continue
+
+                interval = settings.slickdeals_poll_interval_seconds
+
+                # Poll all enabled feeds (MVP: focus on slickdeals but loop all to keep DB fresh)
+                def _do_poll():
+                    maker = get_sessionmaker()
+                    db = maker()
+                    try:
+                        # Get enabled feeds
+                        feeds = (
+                            db.execute(
+                                sa.select(RssFeed.feed_id).where(
+                                    RssFeed.enabled.is_(True)
+                                )
+                            )
+                            .scalars()
+                            .all()
+                        )
+                        # Prioritize slickdeals_frontpage first for demo
+                        ordered = sorted(
+                            feeds,
+                            key=lambda fid: (
+                                0 if fid == "slickdeals_frontpage" else 1,
+                                fid,
+                            ),
+                        )
+                        results = {}
+                        for fid in ordered:
+                            try:
+                                res = poll_rss_feed(fid, db=db)
+                                results[fid] = res
+                            except Exception as exc:
+                                print(f"[ingestion] poll {fid} failed: {exc}")
+                                results[fid] = {"error": str(exc)}
+                        return results
+                    finally:
+                        db.close()
+
+                results = await asyncio.to_thread(_do_poll)
+                print(f"[ingestion] poll results: {results}")
+
+            except asyncio.CancelledError:
+                print("[ingestion] poll loop cancelled")
+                break
             except Exception as exc:
-                print(f"[startup] SlickDeals poll failed: {exc}")
-            finally:
-                db.close()
+                print(f"[ingestion] poll loop error: {exc}")
+
+            try:
+                # Use current setting each iteration so PATCH /config can tune interval without restart
+                await asyncio.sleep(get_settings().slickdeals_poll_interval_seconds)
+            except asyncio.CancelledError:
+                break
+
+    task = None
+    try:
+        import asyncio
+
+        task = asyncio.create_task(_poll_loop())
     except Exception as exc:
-        print(f"[startup] lifespan setup failed: {exc}")
+        print(f"[ingestion] failed to start poll loop: {exc}")
 
     yield
+
+    # Shutdown: cancel background task
+    if task:
+        task.cancel()
+        try:
+            import asyncio
+
+            await task
+        except Exception:
+            pass
 
 
 from backend.app.core.errors import REQUEST_ID_HEADER, register_exception_handlers

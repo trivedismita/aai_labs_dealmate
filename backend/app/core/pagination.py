@@ -16,10 +16,12 @@ from fastapi import Query
 
 from backend.app.core.errors import APIError, ErrorCode
 
-DEFAULT_LIMIT = 20
-MAX_LIMIT = 50
+DEFAULT_LIMIT = 1000
+MAX_LIMIT = 1000
 
-Limit = Annotated[int, Query(ge=1, le=MAX_LIMIT, description="Page size. Max 50.")]
+Limit = Annotated[
+    int, Query(ge=1, le=MAX_LIMIT, description="Page size. Max 1000 for demo — was 50.")
+]
 Cursor = Annotated[
     str | None,
     Query(description="Opaque keyset cursor from the previous page's `next_cursor`."),
@@ -44,5 +46,7 @@ def decode_cursor(cursor: str | None) -> dict[str, Any]:
             field="cursor",
         ) from exc
     if not isinstance(payload, dict):
-        raise APIError(ErrorCode.VALIDATION_FAILED, "Cursor is not valid.", field="cursor")
+        raise APIError(
+            ErrorCode.VALIDATION_FAILED, "Cursor is not valid.", field="cursor"
+        )
     return payload

@@ -1760,6 +1760,57 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
+  /internal/ingest/rss/{feed_id}/config:
+    patch:
+      tags:
+      - internal
+      summary: Update feed config dynamically (ttl, enabled)
+      description: 'Dynamically update a feed''s ttl_minutes / enabled without redeploy.
+
+
+        Called to tune SlickDeals polling: PATCH /internal/ingest/rss/slickdeals_frontpage/config {ttl_minutes:
+        10}'
+      operationId: update_rss_feed_config_internal_ingest_rss__feed_id__config_patch
+      parameters:
+      - name: feed_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Feed Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+              title: Payload
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /internal/ingest/rss/feeds:
+    get:
+      tags:
+      - internal
+      summary: List all RSS feeds with dynamic config
+      description: List all RSS feeds with current TTL, enabled flag and poll status.
+      operationId: list_rss_feeds_internal_ingest_rss_feeds_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
   /health:
     get:
       tags:

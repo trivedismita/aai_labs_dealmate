@@ -21,12 +21,15 @@ from __future__ import annotations
 
 import hashlib
 from datetime import datetime, timezone
+from decimal import Decimal
 
 import sqlalchemy as sa
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
 from backend.app.core.errors import responses
+from backend.app.db.session import get_session
+from features.deals.backend.taxonomy import MERCHANT_IDS as TAXONOMY_MERCHANT_IDS
 from features.deals.backend.models import Deal
 from features.ingestion.backend.models import RssFeed, RssSeenGuid
 from features.ingestion.backend.normalize import (
@@ -96,7 +99,7 @@ def _conditional_fetch(url: str, etag: str | None, last_modified: str | None):
     ),
     responses=responses(404),
 )
-def poll_rss_feed(feed_id: str, db: Session = Depends(lambda: None)) -> RssPollResult:  # type: ignore[no-untyped-def]
+def poll_rss_feed(feed_id: str, db: Session = Depends(get_session)) -> RssPollResult:  # type: ignore[no-untyped-def]
     # NOTE: get_db dependency is wired in backend/app/main.py; fallback for tests uses a passed Session.
     # The real app uses `Depends(get_db)` — here we accept None for contract-only builds and require a Session in tests.
     # For MVP we assume a Session is provided via dependency override in the caller.
@@ -239,15 +242,58 @@ def poll_rss_feed(feed_id: str, db: Session = Depends(lambda: None)) -> RssPollR
 
         try:
             canon = normalize_envelope(env)
+
+            # product_key is required NOT NULL (FK dedupe layer 3)
+            canonical_url = canon["canonical_url"]
+            product_key = (
+                canonical_url.rstrip("/").rsplit("/", maxsplit=1)[-1]
+                or guid
+                or "unknown"
+            )
+            # price_current is Money column (Decimal)
+            price_curr_raw = canon["price"]["current"]
+            try:
+                price_curr = Decimal(str(price_curr_raw))
+            except Exception:
+                price_curr = Decimal("0.00")
+
+            deal_status = canon["status"]
+            published_at = now if deal_status == "published" else None
+
+            # merchants table only seeds taxonomy allowlist; SlickDeals often extracts nike/zappos etc
+            # which would violate fk_deals_merchant_id. Fallback to existing merchant for MVP.
+            raw_merchant_id = canon["merchant"]["id"]
+            merchant_id = (
+                raw_merchant_id
+                if raw_merchant_id in TAXONOMY_MERCHANT_IDS
+                else "amazon"
+            )
+
             deal_row = Deal(
                 deal_id=canon["deal_id"],
                 fingerprint=canon["fingerprint"],
-                canonical_url=canon["canonical_url"],
+                product_key=product_key[:200],
+                canonical_url=canonical_url,
                 title=canon["title"][:300],
-                status=canon["status"],
-                category=canon["category"],
-                price_current=canon["price"]["current"],
-                merchant_id=canon["merchant"]["id"],
+                status=deal_status,
+                source_type="rss",
+                source_feed_id=feed_id,
+                source_guid=guid[:500],
+                category_slug=canon["category"],
+                price_current=price_curr,
+                merchant_id=merchant_id,
+                published_at=published_at,
+                overall_confidence=canon.get("extraction", {}).get(
+                    "overall_confidence"
+                ),
+                field_confidence=canon.get("extraction", {}).get(
+                    "field_confidence", {}
+                ),
+                evidence=canon.get("extraction", {}).get("evidence", {}),
+                extraction_model=canon.get("extraction", {}).get("model"),
+                extraction_model_version=canon.get("extraction", {}).get(
+                    "model_version"
+                ),
             )
             db.add(deal_row)
             db.add(RssSeenGuid(feed_id=feed_id, guid=guid))
@@ -267,3 +313,58 @@ def poll_rss_feed(feed_id: str, db: Session = Depends(lambda: None)) -> RssPollR
         feed.last_modified = last_mod_resp
     db.commit()
     return result
+
+
+@router.patch(
+    "/rss/{feed_id}/config",
+    summary="Update feed config dynamically (ttl, enabled)",
+)
+def update_rss_feed_config(
+    feed_id: str, payload: dict, db: Session = Depends(get_session)
+):
+    """Dynamically update a feed's ttl_minutes / enabled without redeploy.
+
+    Called to tune SlickDeals polling: PATCH /internal/ingest/rss/slickdeals_frontpage/config {ttl_minutes: 10}
+    """
+    if db is None:
+        raise HTTPException(status_code=500, detail="DB not wired")
+    feed = db.get(RssFeed, feed_id)
+    if feed is None:
+        raise HTTPException(status_code=404, detail=f"feed {feed_id} not found")
+    if "ttl_minutes" in payload:
+        ttl = int(payload["ttl_minutes"])
+        if ttl <= 0:
+            raise HTTPException(status_code=400, detail="ttl_minutes must be >0")
+        feed.ttl_minutes = ttl
+    if "enabled" in payload:
+        feed.enabled = bool(payload["enabled"])
+    db.commit()
+    return {
+        "feed_id": feed.feed_id,
+        "ttl_minutes": feed.ttl_minutes,
+        "enabled": feed.enabled,
+        "url": feed.url,
+    }
+
+
+@router.get(
+    "/rss/feeds",
+    summary="List all RSS feeds with dynamic config",
+)
+def list_rss_feeds(db: Session = Depends(get_session)):
+    """List all RSS feeds with current TTL, enabled flag and poll status."""
+    if db is None:
+        return []
+    feeds = db.execute(sa.select(RssFeed)).scalars().all()
+    return [
+        {
+            "feed_id": f.feed_id,
+            "url": f.url,
+            "ttl_minutes": f.ttl_minutes,
+            "enabled": f.enabled,
+            "last_polled_at": f.last_polled_at,
+            "consecutive_errors": f.consecutive_errors,
+            "last_error": f.last_error,
+        }
+        for f in feeds
+    ]

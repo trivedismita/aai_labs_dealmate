@@ -5,7 +5,7 @@ import { buildApiUrl } from "../../../lib/api";
 // Data boundary. Tries real GET /v1/feed first, falls back to mock so
 // `TestClient` without DB and local dev without backend still render.
 
-const PAGE_SIZE = 50;
+const PAGE_SIZE = 1000;
 
 export async function fetchFeed(opts: {
   cursor?: string | null;

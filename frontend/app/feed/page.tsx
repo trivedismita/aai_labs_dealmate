@@ -23,11 +23,11 @@ export default async function FeedPage({ searchParams }: PageProps<"/feed">) {
     // reflects the actual user's onboarding state). Fallback to mock so
     // local dev and TestClient without DB still render.
     const cookieHeader = (await cookies()).toString();
-    const apiFeed = await fetchFeedFromApi({ cookieHeader, limit: 50 });
-    feed = apiFeed ?? (await fetchFeed({ limit: 50 }));
+    const apiFeed = await fetchFeedFromApi({ cookieHeader, limit: 1000 });
+    feed = apiFeed ?? (await fetchFeed({ limit: 1000 }));
   } catch {
     try {
-      feed = await fetchFeed({ limit: 50 });
+      feed = await fetchFeed({ limit: 1000 });
     } catch {
       feed = null;
     }

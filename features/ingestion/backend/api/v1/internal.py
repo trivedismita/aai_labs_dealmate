@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import hashlib
 from datetime import datetime, timezone
+from decimal import Decimal
 
 import sqlalchemy as sa
 from fastapi import APIRouter, Depends, HTTPException
@@ -28,6 +29,7 @@ from sqlalchemy.orm import Session
 
 from backend.app.core.errors import responses
 from backend.app.db.session import get_session
+from features.deals.backend.taxonomy import MERCHANT_IDS as TAXONOMY_MERCHANT_IDS
 from features.deals.backend.models import Deal
 from features.ingestion.backend.models import RssFeed, RssSeenGuid
 from features.ingestion.backend.normalize import (
@@ -240,16 +242,15 @@ def poll_rss_feed(feed_id: str, db: Session = Depends(get_session)) -> RssPollRe
 
         try:
             canon = normalize_envelope(env)
-            from decimal import Decimal
 
-            # product_key required by deals table — derive from canonical URL last segment
+            # product_key is required NOT NULL (FK dedupe layer 3)
             canonical_url = canon["canonical_url"]
             product_key = (
                 canonical_url.rstrip("/").rsplit("/", maxsplit=1)[-1]
                 or guid
                 or "unknown"
             )
-            # price_current must be Decimal for Money column
+            # price_current is Money column (Decimal)
             price_curr_raw = canon["price"]["current"]
             try:
                 price_curr = Decimal(str(price_curr_raw))
@@ -259,22 +260,13 @@ def poll_rss_feed(feed_id: str, db: Session = Depends(get_session)) -> RssPollRe
             deal_status = canon["status"]
             published_at = now if deal_status == "published" else None
 
-            # FK guard: merchants table only has allowlist (amazon, bestbuy, walmart, target, newegg, bhphotovideo, costco, homedepot)
-            # SlickDeals frontpage often resolves to nike, zappos etc which are not seeded -> fallback to amazon for MVP
+            # merchants table only seeds taxonomy allowlist; SlickDeals often extracts nike/zappos etc
+            # which would violate fk_deals_merchant_id. Fallback to existing merchant for MVP.
             raw_merchant_id = canon["merchant"]["id"]
-            # Check existence lazily via preloaded allowlist; if not in DB seeded list, fallback
-            ALLOWED_MERCHANT_IDS = {
-                "amazon",
-                "bestbuy",
-                "walmart",
-                "target",
-                "newegg",
-                "bhphotovideo",
-                "costco",
-                "homedepot",
-            }
             merchant_id = (
-                raw_merchant_id if raw_merchant_id in ALLOWED_MERCHANT_IDS else "amazon"
+                raw_merchant_id
+                if raw_merchant_id in TAXONOMY_MERCHANT_IDS
+                else "amazon"
             )
 
             deal_row = Deal(
@@ -330,8 +322,10 @@ def poll_rss_feed(feed_id: str, db: Session = Depends(get_session)) -> RssPollRe
 def update_rss_feed_config(
     feed_id: str, payload: dict, db: Session = Depends(get_session)
 ):
-    from pydantic import BaseModel
+    """Dynamically update a feed's ttl_minutes / enabled without redeploy.
 
+    Called to tune SlickDeals polling: PATCH /internal/ingest/rss/slickdeals_frontpage/config {ttl_minutes: 10}
+    """
     if db is None:
         raise HTTPException(status_code=500, detail="DB not wired")
     feed = db.get(RssFeed, feed_id)
@@ -358,6 +352,7 @@ def update_rss_feed_config(
     summary="List all RSS feeds with dynamic config",
 )
 def list_rss_feeds(db: Session = Depends(get_session)):
+    """List all RSS feeds with current TTL, enabled flag and poll status."""
     if db is None:
         return []
     feeds = db.execute(sa.select(RssFeed)).scalars().all()

@@ -55,11 +55,23 @@ class Settings:
         default_factory=lambda: os.getenv("RESEND_API_KEY") or None
     )
 
-    # Ingestion – dynamic configurable
-    slickdeals_poll_interval_seconds: int = field(default_factory=lambda: int(os.getenv("SLICKDEALS_POLL_INTERVAL_SECONDS", "300")))
-    slickdeals_enabled: bool = field(default_factory=lambda: os.getenv("SLICKDEALS_ENABLED", "1").lower() in {"1","true","yes","on"})
-    ingestion_cron: str = field(default_factory=lambda: os.getenv("INGESTION_CRON", "rate(5 minutes)"))
-    ingestion_cron_enabled: bool = field(default_factory=lambda: os.getenv("INGESTION_CRON_ENABLED", "1").lower() in {"1","true","yes","on"})
+    # Ingestion – dynamic configurable (PR 23)
+    # Allows tuning SlickDeals without redeploy: SLICKDEALS_POLL_INTERVAL_SECONDS=600
+    # or PATCH /internal/ingest/rss/slickdeals_frontpage/config {ttl_minutes: 10}
+    slickdeals_poll_interval_seconds: int = field(
+        default_factory=lambda: int(
+            os.getenv("SLICKDEALS_POLL_INTERVAL_SECONDS", "300")
+        )
+    )
+    slickdeals_enabled: bool = field(
+        default_factory=lambda: _flag("SLICKDEALS_ENABLED", "1")
+    )
+    ingestion_cron: str = field(
+        default_factory=lambda: os.getenv("INGESTION_CRON", "rate(5 minutes)")
+    )
+    ingestion_cron_enabled: bool = field(
+        default_factory=lambda: _flag("INGESTION_CRON_ENABLED", "1")
+    )
 
 
 def get_settings() -> Settings:

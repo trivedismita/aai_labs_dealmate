@@ -8,6 +8,7 @@ category_hints: [cross-category]
 trust_tier: community_vetted
 notes: Frontpage rotates continuously; 5-min polling accumulates ~300-500 unique deals/day after dedupe
 
-# Override via env SLICKDEALS_POLL_INTERVAL_SECONDS and SLICKDEALS_ENABLED for dynamic runtime
-# e.g., SLICKDEALS_POLL_INTERVAL_SECONDS=600 for 10m, or via DB ttl_minutes update:
-# POST /internal/ingest/rss/slickdeals_frontpage/config {ttl_minutes: 10}
+# Dynamic override — env or DB without redeploy (PR 23)
+# Env: SLICKDEALS_POLL_INTERVAL_SECONDS=600 for 10m, SLICKDEALS_ENABLED=0 to pause SlickDeals
+# DB: PATCH /internal/ingest/rss/slickdeals_frontpage/config {"ttl_minutes": 10, "enabled": true}
+# List: GET /internal/ingest/rss/feeds

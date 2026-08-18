@@ -13,12 +13,44 @@ from __future__ import annotations
 
 import os
 import uuid
+from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
+
 from backend.app.core.config import get_settings
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    """Quick demo fix: auto-poll SlickDeals on startup so prod /feed shows live deals within 5 min of deploy.
+
+    Uses same poll logic as POST /internal/ingest/rss/{feed_id}/poll.
+    Guarded by SLICKDEALS_ENABLED env (default on). Errors are logged, never crash startup.
+    """
+    try:
+        settings = get_settings()
+        if settings.slickdeals_enabled:
+            from backend.app.db.session import get_sessionmaker
+            from features.ingestion.backend.api.v1.internal import poll_rss_feed
+
+            maker = get_sessionmaker()
+            db = maker()
+            try:
+                # Poll once at boot — TTL in DB prevents hammering on restarts
+                poll_rss_feed("slickdeals_frontpage", db=db)
+            except Exception as exc:
+                print(f"[startup] SlickDeals poll failed: {exc}")
+            finally:
+                db.close()
+    except Exception as exc:
+        print(f"[startup] lifespan setup failed: {exc}")
+
+    yield
+
+
 from backend.app.core.errors import REQUEST_ID_HEADER, register_exception_handlers
 from features.alerts.backend.api.v1.alerts import router as alerts_router
 from features.alerts.backend.api.v1.digest import router as digest_router
@@ -81,6 +113,7 @@ app = FastAPI(
     version="1.0.0-mvp",
     description=DESCRIPTION,
     openapi_tags=TAGS_METADATA,
+    lifespan=lifespan,
 )
 
 register_exception_handlers(app)

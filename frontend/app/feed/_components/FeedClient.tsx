@@ -2,8 +2,8 @@
 
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
-import type { DealUI, FeedTab, Personalization, SortBy } from "../_lib/types";
-import { fetchFeedFromApi, fetchSavedDeals, recordEvents } from "../_lib/api";
+import type { DealUI, FeedTab, Personalization, SortBy, SimilarUser } from "../_lib/types";
+import { fetchFeedFromApi, fetchSavedDeals, recordEvents, fetchSimilarUsers, fetchCollabDeals } from "../_lib/api";
 import { timeGreeting, mapCanonicalToDealUI } from "../_lib/mappers";
 import { applyFilters, DEFAULT_FILTERS } from "../_lib/filters";
 import { getSavedOverrides, setSavedOverride, makeEvent } from "../_lib/savedDeals";
@@ -42,6 +42,8 @@ export function FeedClient({
   const [userName, setUserName] = useState("there");
   const [alertsCount, setAlertsCount] = useState(0);
   const [alertsNewCount, setAlertsNewCount] = useState(0);
+  const [similarUsers, setSimilarUsers] = useState<SimilarUser[] | null>(null);
+  const [collabDealIds, setCollabDealIds] = useState<Set<string> | null>(null);
 
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect -- hydrate client-only localStorage profile after mount
@@ -77,7 +79,17 @@ export function FeedClient({
         );
         setCurrentPersonalization(apiFeed.personalization);
         setCurrentNeedsOnboarding(apiFeed.needs_onboarding);
+        // If feed already includes similar_users (taste_vector_collab), seed them
+        if (apiFeed.similar_users) setSimilarUsers(apiFeed.similar_users);
+        if (apiFeed.collab_deals) setCollabDealIds(new Set(apiFeed.collab_deals.map((c) => c.deal_id)));
       }
+    })();
+    // Fetch similar users for Following tab (people like you)
+    void (async () => {
+      const sim = await fetchSimilarUsers(10);
+      if (sim) setSimilarUsers(sim);
+      const collab = await fetchCollabDeals(20);
+      if (collab) setCollabDealIds(new Set(collab.map((c) => c.deal_id)));
     })();
   }, []);
 
@@ -138,21 +150,33 @@ export function FeedClient({
   }, [tab]);
 
   const visible = useMemo(() => {
-    // Signed out, or the endpoint was unreachable: fall back to filtering the
-    // page in hand, which is still correct for saves made this session.
-    const out = tab === "saved" ? (savedDeals ?? deals.filter((d) => d.isSaved)) : deals;
-    // "following" is a no-op for now: follows arrive with the alerts feature.
-    return applyFilters(out, { ...DEFAULT_FILTERS, sortBy });
-  }, [deals, savedDeals, tab, sortBy]);
+    if (tab === "saved") {
+      const out = savedDeals ?? deals.filter((d) => d.isSaved);
+      return applyFilters(out, { ...DEFAULT_FILTERS, sortBy });
+    }
+    if (tab === "following") {
+      // People like you: deals saved by similar users (collab) that you haven't hidden
+      if (collabDealIds && collabDealIds.size > 0) {
+        const collabFiltered = deals.filter((d) => collabDealIds.has(d.id));
+        if (collabFiltered.length > 0) return applyFilters(collabFiltered, { ...DEFAULT_FILTERS, sortBy });
+      }
+      // Fallback: show deals where why_for_you has collab signal (boosted)
+      const boosted = deals.filter((d) => d.whyForYou.includes("people like you") || d.whyForYou.includes("Popular with") || d.whyForYou.includes("Saved by"));
+      if (boosted.length > 0) return applyFilters(boosted, { ...DEFAULT_FILTERS, sortBy });
+      // Last fallback: empty until collab fetch completes
+      return [];
+    }
+    return applyFilters(deals, { ...DEFAULT_FILTERS, sortBy });
+  }, [deals, savedDeals, tab, sortBy, collabDealIds]);
 
   const counts = useMemo(
     () => ({
       for_you: deals.length,
-      following: 0,
+      following: collabDealIds?.size ?? similarUsers?.length ?? 0,
       saved: savedDeals?.length ?? deals.filter((d) => d.isSaved).length,
       alerts: alertsCount,
     }),
-    [deals, savedDeals, alertsCount],
+    [deals, savedDeals, alertsCount, collabDealIds, similarUsers],
   );
 
   return (
@@ -199,6 +223,36 @@ export function FeedClient({
             setAlertsNewCount(newTotal);
           }}
         />
+      ) : tab === "following" ? (
+        <>
+          {similarUsers && similarUsers.length > 0 ? (
+            <div className="mb-6 glass glass-edge rounded-[20px] p-5">
+              <h2 className="text-xs font-bold uppercase tracking-[0.14em] text-ink-tertiary">People like you</h2>
+              <p className="mt-2 text-[13px] text-ink-secondary">
+                We found {similarUsers.length} users with similar taste (Jaccard on categories/brands/merchants + co-saves). Their saves power your Following feed.
+              </p>
+              <div className="mt-3 flex flex-wrap gap-2">
+                {similarUsers.map((u) => (
+                  <span key={u.user_id} className="rounded-full border border-border bg-white px-3 py-1 text-xs font-semibold text-ink">
+                    {u.display_name} · {(u.similarity * 100).toFixed(0)}% · {u.shared_categories.slice(0,2).join(", ") || u.shared_brands.slice(0,1).join(", ") || "similar taste"} ({u.saved_count} saves)
+                  </span>
+                ))}
+              </div>
+            </div>
+          ) : (
+            <div className="mb-6 rounded-[20px] border border-dashed border-border bg-white/60 p-5 text-center">
+              <p className="text-sm text-ink-secondary">No similar users yet — save a few deals to build your taste signal.</p>
+            </div>
+          )}
+          {visible.length === 0 ? (
+            <div className="rounded-[20px] border border-border bg-white p-8 text-center">
+              <p className="text-sm font-medium text-ink">No collab deals yet.</p>
+              <p className="mt-1 text-xs text-ink-tertiary">When people with similar taste save deals, they&apos;ll appear here. Try For You in the meantime.</p>
+            </div>
+          ) : (
+            <DealsGrid deals={visible} onSave={handleSave} onOpen={handleOpen} />
+          )}
+        </>
       ) : visible.length === 0 ? (
         <EmptyState />
       ) : (
@@ -206,6 +260,11 @@ export function FeedClient({
           {currentPersonalization === "fallback_popular" && !currentNeedsOnboarding && (
             <p className="mb-4 text-[13px] text-ink-secondary">
               Showing popular deals while your taste profile loads.
+            </p>
+          )}
+          {currentPersonalization === "taste_vector_collab" && (
+            <p className="mb-4 text-[13px] text-ink-secondary">
+              Boosted with <span className="font-semibold text-ink">people like you</span> · {similarUsers?.length ?? 0} similar users, {collabDealIds?.size ?? 0} collab candidates
             </p>
           )}
           <DealsGrid deals={visible} onSave={handleSave} onOpen={handleOpen} />

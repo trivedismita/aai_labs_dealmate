@@ -28,7 +28,36 @@ from backend.app.db.enums import AvailabilityKind, DealStatus, EventAction, Ship
 from features.deals.backend.schemas import DealMerchant, DealStats
 
 #: An enum, not a boolean, so v1 can add "learned_ranker" without a breaking change.
-Personalization = Literal["taste_vector", "fallback_popular"]
+Personalization = Literal["taste_vector", "fallback_popular", "taste_vector_collab"]
+
+
+class SimilarUserOut(BaseModel):
+    """Returned by GET /v1/users/me/similar and included in feed for social proof.
+
+    Privacy: only display_name + overlap, never email or raw vector.
+    """
+
+    user_id: uuid.UUID
+    display_name: str = Field(examples=["Alex"])
+    similarity: float = Field(ge=0, le=1, examples=[0.82])
+    shared_categories: list[str] = Field(default_factory=list)
+    shared_brands: list[str] = Field(default_factory=list)
+    shared_merchants: list[str] = Field(default_factory=list)
+    taste_overlap: float = Field(ge=0, le=1)
+    behavioral_overlap: float = Field(ge=0, le=1)
+    saved_count: int = Field(ge=0)
+
+
+class CollabDealOut(BaseModel):
+    deal_id: uuid.UUID
+    save_count: int
+    voter_count: int
+    similar_user_ids: list[uuid.UUID] = Field(default_factory=list)
+
+
+class CollabWhyExtension(BaseModel):
+    similar_save_count: int = Field(default=0)
+    similar_user_display_names: list[str] = Field(default_factory=list)
 
 
 class FeedPrice(BaseModel):
@@ -54,6 +83,13 @@ class WhyForYou(BaseModel):
     matched_brand: str | None = None
     budget_match: bool = False
     display: str = Field(examples=["Electronics · TV · OLED · Under $1,500"])
+    # Collab extension — optional, only when deal was saved by similar users
+    similar_save_count: int | None = Field(
+        default=None, description="How many similar users saved this"
+    )
+    similar_user_names: list[str] = Field(
+        default_factory=list, description="Anonymized display names for social proof"
+    )
 
 
 class ViewerState(BaseModel):
@@ -110,6 +146,15 @@ class FeedResponse(BaseModel):
     needs_onboarding: bool
     deals: list[FeedDeal]
     next_cursor: str | None = None
+    # Collab extension — present only when personalized
+    similar_users: list[SimilarUserOut] = Field(
+        default_factory=list,
+        description="Top similar users by taste Jaccard + behavioral overlap",
+    )
+    collab_deals: list[CollabDealOut] = Field(
+        default_factory=list,
+        description="Deals saved by similar users not yet seen by current user",
+    )
 
 
 # --------------------------------------------------------------------------- #
@@ -130,7 +175,9 @@ class BehavioralEventIn(BaseModel):
 
 
 class EventsRequest(BaseModel):
-    events: list[BehavioralEventIn] = Field(min_length=1, max_length=MAX_EVENTS_PER_BATCH)
+    events: list[BehavioralEventIn] = Field(
+        min_length=1, max_length=MAX_EVENTS_PER_BATCH
+    )
 
 
 class RejectedEvent(BaseModel):

@@ -29,7 +29,7 @@ client = TestClient(app)
 SPEC = app.openapi()
 
 
-#: Every operation in API spec §6, verbatim.
+#: Every operation in API spec §6, verbatim, plus collab extension (§F1.5).
 EXPECTED_OPERATIONS = {
     # §6.1 Auth and users
     ("post", "/v1/users"),
@@ -40,6 +40,8 @@ EXPECTED_OPERATIONS = {
     ("put", "/v1/users/me/taste"),
     ("post", "/v1/users/me/taste/recompute"),
     ("delete", "/v1/users/me"),
+    # §6.1.5 Similar users (collab extension)
+    ("get", "/v1/users/me/similar"),
     # §6.2 Taxonomy and merchants
     ("get", "/v1/taxonomy"),
     ("get", "/v1/merchants"),
@@ -55,6 +57,7 @@ EXPECTED_OPERATIONS = {
     ("get", "/v1/deals/saved"),
     # §6.4 Feed
     ("get", "/v1/feed"),
+    ("get", "/v1/feed/collab"),
     # §6.5 Events
     ("post", "/v1/events"),
     # §6.6 Alerts
@@ -359,7 +362,11 @@ def test_personalization_is_an_enum_not_a_boolean():
     schema = SPEC["components"]["schemas"]["FeedResponse"]["properties"][
         "personalization"
     ]
-    assert set(schema["enum"]) == {"taste_vector", "fallback_popular"}
+    assert set(schema["enum"]) == {
+        "taste_vector",
+        "fallback_popular",
+        "taste_vector_collab",
+    }
 
 
 def test_feed_price_omits_historic_low():
@@ -452,9 +459,11 @@ def test_unbuilt_endpoints_are_marked_contract_only():
         "GET /v1/digest/preview",
         "GET /v1/digest/unsubscribe",
         "GET /v1/feed",
+        "GET /v1/feed/collab",
         "GET /v1/merchants",
         "GET /v1/taxonomy",
         "GET /v1/users/me",
+        "GET /v1/users/me/similar",
         "GET /v1/users/me/taste",
         "PATCH /v1/alerts/{alert_id}",
         "PATCH /v1/deals/{deal_id}",

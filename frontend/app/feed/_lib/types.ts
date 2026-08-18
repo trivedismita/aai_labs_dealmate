@@ -10,7 +10,26 @@ export type DealStatus =
   | "expired"
   | "failed";
 
-export type Personalization = "taste_vector" | "fallback_popular";
+export type Personalization = "taste_vector" | "fallback_popular" | "taste_vector_collab";
+
+export interface SimilarUser {
+  user_id: string;
+  display_name: string;
+  similarity: number;
+  shared_categories: string[];
+  shared_brands: string[];
+  shared_merchants: string[];
+  taste_overlap: number;
+  behavioral_overlap: number;
+  saved_count: number;
+}
+
+export interface CollabDeal {
+  deal_id: string;
+  save_count: number;
+  voter_count: number;
+  similar_user_ids: string[];
+}
 
 export type EventAction =
   | "vote"
@@ -58,7 +77,8 @@ export interface CanonicalDeal {
   stats: { saves: number; votes: number; hides: number; opens: number };
   // Render verbatim, never derive client-side. Null on the fallback_popular
   // path (spec §F4), so consumers must handle null.
-  why_for_you: { display: string } | null;
+  // Collab extension: similar_save_count + similar_user_names for social proof
+  why_for_you: { display: string; similar_save_count?: number; similar_user_names?: string[] } | null;
   viewer_state: {
     saved: boolean;
     voted: boolean;
@@ -73,6 +93,8 @@ export interface FeedResponse {
   needs_onboarding: boolean;
   deals: CanonicalDeal[];
   next_cursor: string | null;
+  similar_users?: SimilarUser[];
+  collab_deals?: CollabDeal[];
 }
 
 // UI-facing shape. DealCard and grid only ever see DealUI.

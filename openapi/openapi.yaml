@@ -781,12 +781,12 @@ paths:
         required: false
         schema:
           type: integer
-          maximum: 50
+          maximum: 1000
           minimum: 1
-          description: Page size. Max 50.
-          default: 20
+          description: Page size. Max 1000 for demo — was 50.
+          default: 1000
           title: Limit
-        description: Page size. Max 50.
+        description: Page size. Max 1000 for demo — was 50.
       - name: dealmate_session
         in: cookie
         required: false
@@ -1294,12 +1294,12 @@ paths:
         required: false
         schema:
           type: integer
-          maximum: 50
+          maximum: 1000
           minimum: 1
-          description: Page size. Max 50.
-          default: 20
+          description: Page size. Max 1000 for demo — was 50.
+          default: 1000
           title: Limit
-        description: Page size. Max 50.
+        description: Page size. Max 1000 for demo — was 50.
       - name: dealmate_session
         in: cookie
         required: false

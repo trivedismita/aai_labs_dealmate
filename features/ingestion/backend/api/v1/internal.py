@@ -260,14 +260,24 @@ def poll_rss_feed(feed_id: str, db: Session = Depends(get_session)) -> RssPollRe
             deal_status = canon["status"]
             published_at = now if deal_status == "published" else None
 
-            # merchants table only seeds taxonomy allowlist; SlickDeals often extracts nike/zappos etc
-            # which would violate fk_deals_merchant_id. Fallback to existing merchant for MVP.
+            # FK guards: merchants and categories only seed taxonomy allowlist
             raw_merchant_id = canon["merchant"]["id"]
             merchant_id = (
                 raw_merchant_id
                 if raw_merchant_id in TAXONOMY_MERCHANT_IDS
                 else "amazon"
             )
+            # SlickDeals often yields electronics.gaming which is not in categories table
+            raw_category = canon["category"]
+            try:
+                from features.deals.backend.taxonomy import CATEGORIES as TAX_CATS
+
+                allowed_cats = set(TAX_CATS.keys())
+                category_slug = (
+                    raw_category if raw_category in allowed_cats else "electronics"
+                )
+            except Exception:
+                category_slug = "electronics"
 
             deal_row = Deal(
                 deal_id=canon["deal_id"],
@@ -279,7 +289,7 @@ def poll_rss_feed(feed_id: str, db: Session = Depends(get_session)) -> RssPollRe
                 source_type="rss",
                 source_feed_id=feed_id,
                 source_guid=guid[:500],
-                category_slug=canon["category"],
+                category_slug=category_slug,
                 price_current=price_curr,
                 merchant_id=merchant_id,
                 published_at=published_at,

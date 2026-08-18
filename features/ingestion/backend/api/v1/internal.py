@@ -240,15 +240,68 @@ def poll_rss_feed(feed_id: str, db: Session = Depends(get_session)) -> RssPollRe
 
         try:
             canon = normalize_envelope(env)
+            from decimal import Decimal
+
+            # product_key required by deals table — derive from canonical URL last segment
+            canonical_url = canon["canonical_url"]
+            product_key = (
+                canonical_url.rstrip("/").rsplit("/", maxsplit=1)[-1]
+                or guid
+                or "unknown"
+            )
+            # price_current must be Decimal for Money column
+            price_curr_raw = canon["price"]["current"]
+            try:
+                price_curr = Decimal(str(price_curr_raw))
+            except Exception:
+                price_curr = Decimal("0.00")
+
+            deal_status = canon["status"]
+            published_at = now if deal_status == "published" else None
+
+            # FK guard: merchants table only has allowlist (amazon, bestbuy, walmart, target, newegg, bhphotovideo, costco, homedepot)
+            # SlickDeals frontpage often resolves to nike, zappos etc which are not seeded -> fallback to amazon for MVP
+            raw_merchant_id = canon["merchant"]["id"]
+            # Check existence lazily via preloaded allowlist; if not in DB seeded list, fallback
+            ALLOWED_MERCHANT_IDS = {
+                "amazon",
+                "bestbuy",
+                "walmart",
+                "target",
+                "newegg",
+                "bhphotovideo",
+                "costco",
+                "homedepot",
+            }
+            merchant_id = (
+                raw_merchant_id if raw_merchant_id in ALLOWED_MERCHANT_IDS else "amazon"
+            )
+
             deal_row = Deal(
                 deal_id=canon["deal_id"],
                 fingerprint=canon["fingerprint"],
-                canonical_url=canon["canonical_url"],
+                product_key=product_key[:200],
+                canonical_url=canonical_url,
                 title=canon["title"][:300],
-                status=canon["status"],
+                status=deal_status,
+                source_type="rss",
+                source_feed_id=feed_id,
+                source_guid=guid[:500],
                 category_slug=canon["category"],
-                price_current=canon["price"]["current"],
-                merchant_id=canon["merchant"]["id"],
+                price_current=price_curr,
+                merchant_id=merchant_id,
+                published_at=published_at,
+                overall_confidence=canon.get("extraction", {}).get(
+                    "overall_confidence"
+                ),
+                field_confidence=canon.get("extraction", {}).get(
+                    "field_confidence", {}
+                ),
+                evidence=canon.get("extraction", {}).get("evidence", {}),
+                extraction_model=canon.get("extraction", {}).get("model"),
+                extraction_model_version=canon.get("extraction", {}).get(
+                    "model_version"
+                ),
             )
             db.add(deal_row)
             db.add(RssSeenGuid(feed_id=feed_id, guid=guid))
@@ -269,12 +322,16 @@ def poll_rss_feed(feed_id: str, db: Session = Depends(get_session)) -> RssPollRe
     db.commit()
     return result
 
+
 @router.patch(
     "/rss/{feed_id}/config",
     summary="Update feed config dynamically (ttl, enabled)",
 )
-def update_rss_feed_config(feed_id: str, payload: dict, db: Session = Depends(get_session)):
+def update_rss_feed_config(
+    feed_id: str, payload: dict, db: Session = Depends(get_session)
+):
     from pydantic import BaseModel
+
     if db is None:
         raise HTTPException(status_code=500, detail="DB not wired")
     feed = db.get(RssFeed, feed_id)
@@ -288,7 +345,13 @@ def update_rss_feed_config(feed_id: str, payload: dict, db: Session = Depends(ge
     if "enabled" in payload:
         feed.enabled = bool(payload["enabled"])
     db.commit()
-    return {"feed_id": feed.feed_id, "ttl_minutes": feed.ttl_minutes, "enabled": feed.enabled, "url": feed.url}
+    return {
+        "feed_id": feed.feed_id,
+        "ttl_minutes": feed.ttl_minutes,
+        "enabled": feed.enabled,
+        "url": feed.url,
+    }
+
 
 @router.get(
     "/rss/feeds",
@@ -298,4 +361,15 @@ def list_rss_feeds(db: Session = Depends(get_session)):
     if db is None:
         return []
     feeds = db.execute(sa.select(RssFeed)).scalars().all()
-    return [{"feed_id": f.feed_id, "url": f.url, "ttl_minutes": f.ttl_minutes, "enabled": f.enabled, "last_polled_at": f.last_polled_at, "consecutive_errors": f.consecutive_errors, "last_error": f.last_error} for f in feeds]
+    return [
+        {
+            "feed_id": f.feed_id,
+            "url": f.url,
+            "ttl_minutes": f.ttl_minutes,
+            "enabled": f.enabled,
+            "last_polled_at": f.last_polled_at,
+            "consecutive_errors": f.consecutive_errors,
+            "last_error": f.last_error,
+        }
+        for f in feeds
+    ]

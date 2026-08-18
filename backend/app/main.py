@@ -25,28 +25,12 @@ from backend.app.core.config import get_settings
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    """Quick demo fix: auto-poll SlickDeals on startup so prod /feed shows live deals within 5 min of deploy.
+    """Lifespan — keep minimal for App Runner health checks.
 
-    Uses same poll logic as POST /internal/ingest/rss/{feed_id}/poll.
-    Guarded by SLICKDEALS_ENABLED env (default on). Errors are logged, never crash startup.
+    Auto-poll was removed after it caused deploy failures (blocking urlopen).
+    Live SlickDeals poll now manual via POST /internal/ingest/rss/{feed_id}/poll
+    or via background worker (future).
     """
-    try:
-        settings = get_settings()
-        if settings.slickdeals_enabled:
-            from backend.app.db.session import get_sessionmaker
-            from features.ingestion.backend.api.v1.internal import poll_rss_feed
-
-            maker = get_sessionmaker()
-            db = maker()
-            try:
-                # Poll once at boot — TTL in DB prevents hammering on restarts
-                poll_rss_feed("slickdeals_frontpage", db=db)
-            except Exception as exc:
-                print(f"[startup] SlickDeals poll failed: {exc}")
-            finally:
-                db.close()
-    except Exception as exc:
-        print(f"[startup] lifespan setup failed: {exc}")
 
     yield
 

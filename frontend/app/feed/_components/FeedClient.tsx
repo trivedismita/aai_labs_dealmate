@@ -66,7 +66,7 @@ export function FeedClient({
     // Re-validate personalization client-side with real API cookies.
     // Server component may have rendered fallback without cookies; client has them.
     void (async () => {
-      const apiFeed = await fetchFeedFromApi({});
+      const apiFeed = await fetchFeedFromApi({ limit: 50 });
       if (apiFeed) {
         const overrides = getSavedOverrides();
         setDeals(

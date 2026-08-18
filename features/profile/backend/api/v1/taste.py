@@ -31,6 +31,7 @@ from features.deals.backend.taxonomy import (
     CATEGORY_SLUGS,
     MERCHANT_IDS,
 )
+from features.deals.backend.models import Deal
 from features.feed.backend.models import BehavioralEvent
 from features.profile.backend.embedding import (
     compute_explicit_vector,
@@ -366,13 +367,19 @@ def recompute_taste(
         row.currency,
         row.budget_preference,
     )
-    events = db.execute(
-        sa.select(BehavioralEvent.deal_id)
+    # The embeddings of the deals the user engaged with — real vectors from the
+    # same space, so the nudge moves the profile toward things that actually
+    # resemble what they saved. Hashing the deal ids, as this did before, moved
+    # it in a direction with no relationship to the deals at all.
+    engaged = db.scalars(
+        sa.select(Deal.embedding)
+        .join(BehavioralEvent, BehavioralEvent.deal_id == Deal.deal_id)
         .where(
             BehavioralEvent.user_id == user.id,
             # Saves and votes are intent. Opens are curiosity and hides are
             # noise-rejection; neither says "more like this".
             BehavioralEvent.action.in_(["save", "vote"]),
+            Deal.embedding.is_not(None),
         )
         .order_by(BehavioralEvent.created_at.desc())
         .limit(200)
@@ -380,7 +387,7 @@ def recompute_taste(
 
     row.explicit_vector = explicit  # type: ignore[assignment]
     row.taste_vector = compute_taste_vector(  # type: ignore[assignment]
-        explicit, [{"deal_id": str(deal_id)} for (deal_id,) in events]
+        explicit, [list(v) for v in engaged if v is not None]
     )
     row.updated_at = utcnow()
     row.version = (row.version or 0) + 1

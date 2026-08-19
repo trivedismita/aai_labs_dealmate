@@ -20,6 +20,7 @@ interface FeedClientProps {
   personalization: Personalization;
   needsOnboarding: boolean;
   initialTab?: FeedTab;
+  initialCursor?: string | null;
 }
 
 export function FeedClient({
@@ -27,6 +28,7 @@ export function FeedClient({
   personalization,
   needsOnboarding,
   initialTab = "for_you",
+  initialCursor = null,
 }: FeedClientProps) {
   const router = useRouter();
   const [deals, setDeals] = useState<DealUI[]>(initialDeals);
@@ -36,6 +38,8 @@ export function FeedClient({
   const [currentPersonalization, setCurrentPersonalization] = useState<Personalization>(personalization);
   const [currentNeedsOnboarding, setCurrentNeedsOnboarding] = useState(needsOnboarding);
   const [tab, setTab] = useState<FeedTab>(initialTab);
+  const [cursor, setCursor] = useState<string | null>(initialCursor);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [sortBy, setSortBy] = useState<SortBy>("relevance");
   // Time-of-day greeting is client-local; SSR may differ, suppressed on the h1.
   const [greeting] = useState(() => timeGreeting());
@@ -58,6 +62,8 @@ export function FeedClient({
       );
       setCurrentPersonalization(apiFeed.personalization);
       setCurrentNeedsOnboarding(apiFeed.needs_onboarding);
+      // Back to page one: a re-rank invalidates any cursor into the old order.
+      setCursor(apiFeed.next_cursor ?? null);
       if (apiFeed.similar_users) setSimilarUsers(apiFeed.similar_users);
       if (apiFeed.collab_deals) setCollabDealIds(new Set(apiFeed.collab_deals.map((c) => c.deal_id)));
     }
@@ -67,6 +73,33 @@ export function FeedClient({
     const collab = await fetchCollabDeals(20);
     if (collab) setCollabDealIds(new Set(collab.map((c) => c.deal_id)));
   }, []);
+
+  const loadMore = useCallback(async () => {
+    if (!cursor || loadingMore) return;
+    setLoadingMore(true);
+    try {
+      const next = await fetchFeedFromApi({ cursor });
+      if (next) {
+        const overrides = getSavedOverrides();
+        const mapped = next.deals.map(mapCanonicalToDealUI).map((d) => ({
+          ...d,
+          isSaved: overrides[d.id] ?? d.isSaved,
+        }));
+        // Guard against a duplicate id slipping in: the cursor is a position in
+        // a ranking that is recomputed per request, so a deal can shift across
+        // the page boundary between calls.
+        setDeals((prev) => {
+          const seen = new Set(prev.map((d) => d.id));
+          return [...prev, ...mapped.filter((d) => !seen.has(d.id))];
+        });
+        setCursor(next.next_cursor ?? null);
+      } else {
+        setCursor(null);
+      }
+    } finally {
+      setLoadingMore(false);
+    }
+  }, [cursor, loadingMore]);
 
   // Keep client state in sync when SSR props change (e.g. after router.refresh() / navigation)
   useEffect(() => {
@@ -94,11 +127,12 @@ export function FeedClient({
       if (document.visibilityState === "visible") void refetchFeed();
     };
     document.addEventListener("visibilitychange", onVisibility);
-    window.addEventListener("focus", handler);
+    // Deliberately not bound to window focus as well. Focus and
+    // visibilitychange both fire on an ordinary tab switch, so the feed was
+    // being refetched twice for every alt-tab.
     return () => {
       window.removeEventListener("dealmate:taste-updated", handler);
       document.removeEventListener("visibilitychange", onVisibility);
-      window.removeEventListener("focus", handler);
     };
   }, [refetchFeed]);
 
@@ -300,6 +334,17 @@ export function FeedClient({
             </p>
           )}
           <DealsGrid deals={visible} onSave={handleSave} onOpen={handleOpen} />
+          {tab === "for_you" && cursor && (
+            <div className="mt-6 flex justify-center">
+              <button
+                onClick={() => void loadMore()}
+                disabled={loadingMore}
+                className="rounded-full border border-border bg-white px-6 py-2.5 text-sm font-semibold text-ink hover:border-fb/40 disabled:opacity-60"
+              >
+                {loadingMore ? "Loading…" : "Show more deals"}
+              </button>
+            </div>
+          )}
         </>
       )}
     </>

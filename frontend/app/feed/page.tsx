@@ -1,4 +1,4 @@
-import { fetchFeed, fetchFeedFromApi } from "./_lib/api";
+import { fetchFeed, fetchFeedFromApi, PAGE_SIZE } from "./_lib/api";
 import { mapCanonicalToDealUI } from "./_lib/mappers";
 import { FeedClient } from "./_components/FeedClient";
 import { ErrorState } from "./_components/FeedStates";
@@ -23,11 +23,11 @@ export default async function FeedPage({ searchParams }: PageProps<"/feed">) {
     // reflects the actual user's onboarding state). Fallback to mock so
     // local dev and TestClient without DB still render.
     const cookieHeader = (await cookies()).toString();
-    const apiFeed = await fetchFeedFromApi({ cookieHeader, limit: 1000 });
-    feed = apiFeed ?? (await fetchFeed({ limit: 1000 }));
+    const apiFeed = await fetchFeedFromApi({ cookieHeader, limit: PAGE_SIZE });
+    feed = apiFeed ?? (await fetchFeed({ limit: PAGE_SIZE }));
   } catch {
     try {
-      feed = await fetchFeed({ limit: 1000 });
+      feed = await fetchFeed({ limit: PAGE_SIZE });
     } catch {
       feed = null;
     }
@@ -44,6 +44,7 @@ export default async function FeedPage({ searchParams }: PageProps<"/feed">) {
             personalization={feed.personalization}
             needsOnboarding={feed.needs_onboarding}
             initialTab={initialTab}
+            initialCursor={feed.next_cursor ?? null}
           />
         ) : (
           <ErrorState />

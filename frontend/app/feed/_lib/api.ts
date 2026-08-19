@@ -5,7 +5,11 @@ import { buildApiUrl } from "../../../lib/api";
 // Data boundary. Tries real GET /v1/feed first, falls back to mock so
 // `TestClient` without DB and local dev without backend still render.
 
-const PAGE_SIZE = 1000;
+// One screenful and a bit, not the whole catalogue. Requesting everything made
+// personalization invisible: ranking changes the *order* of the feed, so a page
+// holding all 613 deals shows the same cards to everyone and only the top few
+// differ. It also shipped ~1.7 MB of DOM on every load and on every refetch.
+export const PAGE_SIZE = 24;
 
 export async function fetchFeed(opts: {
   cursor?: string | null;

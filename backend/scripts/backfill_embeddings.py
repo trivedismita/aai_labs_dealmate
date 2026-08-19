@@ -26,17 +26,12 @@ if str(REPO_ROOT) not in sys.path:
 
 import sqlalchemy as sa
 
-from backend.app.core.wire import utcnow
 from backend.app.db.base import import_all_models
 from backend.app.db.session import get_sessionmaker
 from features.deals.backend.models import Deal
-from features.feed.backend.models import BehavioralEvent
-from features.profile.backend.embedding import (
-    compute_explicit_vector,
-    compute_taste_vector,
-    embed_deal,
-)
+from features.profile.backend.embedding import embed_deal
 from features.profile.backend.models import TasteProfile
+from features.profile.backend.recompute import recompute_for_profile
 
 import_all_models()
 
@@ -65,37 +60,16 @@ def backfill_deals(db, force: bool) -> int:
 
 
 def backfill_taste_profiles(db, force: bool) -> int:
+    """Selection policy only — the §F5 blend itself lives in
+    `features/profile/backend/recompute.py`, so the nightly job and this script
+    cannot drift into computing the vector two different ways."""
     query = sa.select(TasteProfile)
     if not force:
         query = query.where(TasteProfile.taste_vector.is_(None))
 
     done = 0
     for profile in db.scalars(query).all():
-        explicit = compute_explicit_vector(
-            list(profile.categories or []),
-            list(profile.attributes or []),
-            list(profile.brands or []),
-            list(profile.merchants or []),
-        )
-        # §F5: behaviour nudges the anchor. The nudge uses the embeddings of the
-        # deals the user actually engaged with — real vectors from this space,
-        # which is what makes the blend meaningful rather than decorative.
-        engaged = db.scalars(
-            sa.select(Deal.embedding)
-            .join(BehavioralEvent, BehavioralEvent.deal_id == Deal.deal_id)
-            .where(
-                BehavioralEvent.user_id == profile.user_id,
-                BehavioralEvent.action.in_(["save", "vote"]),
-                Deal.embedding.is_not(None),
-            )
-            .limit(200)
-        ).all()
-
-        profile.explicit_vector = explicit
-        profile.taste_vector = compute_taste_vector(
-            explicit, [list(v) for v in engaged if v is not None]
-        )
-        profile.updated_at = utcnow()
+        recompute_for_profile(db, profile)
         done += 1
     return done
 

@@ -115,13 +115,33 @@ the same matcher the publish path uses — the matches are real rows, not
 fixtures. Alerts are `new_deals_only` (§6.6), so one you create now correctly
 matches nothing until the next publish.
 
-Sign up with a new account instead and you get the honest cold-start path:
-`personalization: fallback_popular`, `needs_onboarding: true`, and `why_for_you`
-null on every card until onboarding is completed.
+Sign up with a new account instead and you get the cold-start path, which is a
+ladder rather than a single state:
+
+| What the user has done | `personalization` | `profile_type` |
+| --- | --- | --- |
+| Nothing yet | `fallback_popular` | `none` |
+| Saved a deal someone else also saved | `similar_users` | `none` |
+| Enough engagement for the nightly job | `taste_vector` | `implicit` |
+| Answered onboarding | `taste_vector` | `explicit` |
+
+`needs_onboarding` stays true until the profile is `explicit`, because a derived
+profile is a guess the user can beat in thirty seconds. `why_for_you` is no
+longer null on every pre-onboarding card either — a favourite, an alert match,
+or a neighbour's pick can each explain itself without a taste profile.
+
+Advancing past the first rung needs the nightly job. Locally that is
+`python backend/scripts/recompute_taste.py`; in AWS it is
+`infra/aws/04-schedule-taste-nudge.sh`.
 
 Note that `AUTH_COOKIE_SECURE=0` in `.env.example`. The session cookie is
 `Secure` by default and browsers drop those over plain http, so local dev turns
 it off — nothing else should.
+
+`INTERNAL_API_TOKEN` is not in `.env.example` and is deliberately unset by
+default: the §6.8 `/internal/*` job endpoints fail closed, so leaving it blank
+disables that surface rather than exposing it. Set it — and send it as
+`X-Internal-Token` — only if you need to call those endpoints locally.
 
 ### What is wired
 

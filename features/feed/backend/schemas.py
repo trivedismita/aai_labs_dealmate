@@ -28,7 +28,17 @@ from backend.app.db.enums import AvailabilityKind, DealStatus, EventAction, Ship
 from features.deals.backend.schemas import DealMerchant, DealStats
 
 #: An enum, not a boolean, so v1 can add "learned_ranker" without a breaking change.
-Personalization = Literal["taste_vector", "fallback_popular", "taste_vector_collab"]
+#: `similar_users` is the cold-start path: no taste profile yet, ranked by what
+#: people with overlapping saves also saved.
+Personalization = Literal[
+    "taste_vector", "fallback_popular", "taste_vector_collab", "similar_users"
+]
+
+#: Where the taste profile came from. Separate from `personalization` — which
+#: describes the ranking that ran — because the same ranking can rest on
+#: answers the user gave or on behaviour we inferred, and the UI should be able
+#: to say which without decoding an enum that grows combinatorially.
+ProfileType = Literal["explicit", "implicit", "none"]
 
 
 class SimilarUserOut(BaseModel):
@@ -90,6 +100,17 @@ class WhyForYou(BaseModel):
     similar_user_names: list[str] = Field(
         default_factory=list, description="Anonymized display names for social proof"
     )
+    matched_alerts: list[str] = Field(
+        default_factory=list,
+        description=(
+            "The user's own wording for each active alert this deal satisfies, "
+            "sanitized. Empty when the deal matched no alert."
+        ),
+    )
+    saved_pin: bool = Field(
+        default=False,
+        description="This deal is in the viewer's favourites and is pinned to the top.",
+    )
 
 
 class ViewerState(BaseModel):
@@ -132,7 +153,12 @@ class FeedDeal(BaseModel):
     stats: DealStats = Field(default_factory=DealStats)
     viewer_state: ViewerState = Field(default_factory=ViewerState)
     why_for_you: WhyForYou | None = Field(
-        default=None, description="Null on every card of the fallback_popular path"
+        default=None,
+        description=(
+            "Null only when there is nothing true to say: the fallback_popular "
+            "path with no favourite and no alert match. A saved deal or an "
+            "alert match is explained even without a taste profile."
+        ),
     )
     published_at: Timestamp | None = None
 
@@ -143,6 +169,19 @@ class FeedResponse(BaseModel):
     receive a non-empty feed" are only compatible if the fallback path exists."""
 
     personalization: Personalization
+    profile_type: ProfileType = Field(
+        default="none",
+        description=(
+            "explicit = the user answered onboarding; implicit = derived from "
+            "what they engaged with; none = not enough signal yet. Lets the UI "
+            "offer onboarding to an implicit user without nagging one who "
+            "already answered."
+        ),
+    )
+    signal_count: int = Field(
+        default=0,
+        description="Engagement events behind an implicit profile; 0 otherwise.",
+    )
     needs_onboarding: bool
     deals: list[FeedDeal]
     next_cursor: str | None = None

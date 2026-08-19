@@ -279,6 +279,8 @@ def put_taste(
                 budget_preference=payload.budget_preference,
                 explicit_vector=explicit_vec,  # type: ignore
                 taste_vector=taste_vec,  # type: ignore
+                source="explicit",
+                signal_count=0,
                 updated_at=utcnow(),
                 version=1,
             )
@@ -294,6 +296,12 @@ def put_taste(
             existing.budget_preference = payload.budget_preference  # type: ignore
             existing.explicit_vector = explicit_vec  # type: ignore
             existing.taste_vector = taste_vec  # type: ignore
+            # Promotes a derived profile to a stated one. Load-bearing: the
+            # nightly job re-derives facets for `source = 'implicit'` rows, so
+            # a profile left marked implicit would have the user's own answers
+            # silently overwritten by inference on the next run.
+            existing.source = "explicit"  # type: ignore
+            existing.signal_count = 0  # type: ignore
             existing.updated_at = utcnow()  # type: ignore
             existing.version = (existing.version or 0) + 1  # type: ignore
 

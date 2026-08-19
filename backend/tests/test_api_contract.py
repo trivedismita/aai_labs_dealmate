@@ -368,7 +368,20 @@ def test_personalization_is_an_enum_not_a_boolean():
         "taste_vector",
         "fallback_popular",
         "taste_vector_collab",
+        # Cold start: no taste profile, ranked by what users with overlapping
+        # saves also saved. Distinct from fallback_popular because the client
+        # tells the user which one produced their feed, and "most popular" is
+        # flatly untrue of a neighbour-ranked page.
+        "similar_users",
     }
+
+
+def test_profile_type_is_reported_separately_from_the_ranking():
+    """`personalization` says which ranking ran; `profile_type` says what it
+    rested on. Keeping them apart is what stops the enum growing a value per
+    combination as paths multiply."""
+    props = SPEC["components"]["schemas"]["FeedResponse"]["properties"]
+    assert set(props["profile_type"]["enum"]) == {"explicit", "implicit", "none"}
 
 
 def test_feed_price_omits_historic_low():
@@ -446,8 +459,10 @@ def test_unbuilt_endpoints_are_marked_contract_only():
         and "x-dealmate-implementation" not in operation
     ]
     # Every §6 user-facing operation is now database-backed. What remains a
-    # fixture is the four §6.8 internal ones, and each is a job or an export
+    # fixture is the two §6.8 internal ones, and each is a job or an export
     # with no scheduler behind it yet — see `test_only_the_unbuilt_jobs_remain`.
+    # `POST /internal/taste/recompute` left that list when the §F5 nudge was
+    # implemented in features/profile/backend/recompute.py.
     assert sorted(unmarked) == [
         "DELETE /v1/alerts/{alert_id}",
         "DELETE /v1/users/me",
@@ -472,6 +487,7 @@ def test_unbuilt_endpoints_are_marked_contract_only():
         "PATCH /v1/alerts/{alert_id}",
         "PATCH /v1/deals/{deal_id}",
         "POST /internal/ingest/rss/{feed_id}/poll",
+        "POST /internal/taste/recompute",
         "POST /v1/alerts",
         "POST /v1/alerts/parse",
         "POST /v1/auth/login",
@@ -504,11 +520,10 @@ def test_only_the_unbuilt_jobs_remain_contract_only():
         if "x-dealmate-implementation" in operation
     )
     assert marked == [
-        # §6.8. All four are background jobs or research exports with no
-        # scheduler behind them; none is reachable from the product UI.
+        # §6.8. Both are background jobs or research exports with no scheduler
+        # behind them; neither is reachable from the product UI.
         "GET /internal/export/corrections",
         "POST /internal/digest/run",
-        "POST /internal/taste/recompute",
     ]
 
 

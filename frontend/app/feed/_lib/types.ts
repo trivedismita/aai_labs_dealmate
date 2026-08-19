@@ -10,7 +10,19 @@ export type DealStatus =
   | "expired"
   | "failed";
 
-export type Personalization = "taste_vector" | "fallback_popular" | "taste_vector_collab";
+// "similar_users" is the cold-start ranking: no taste profile yet, ordered by
+// what people with overlapping saves also saved.
+export type Personalization =
+  | "taste_vector"
+  | "fallback_popular"
+  | "taste_vector_collab"
+  | "similar_users";
+
+// What the ranking rested on, reported separately from which ranking ran.
+// "implicit" means we inferred it from behaviour and the user can still beat it
+// by answering onboarding — so the prompt stays, without nagging someone who
+// already answered.
+export type ProfileType = "explicit" | "implicit" | "none";
 
 export interface SimilarUser {
   user_id: string;
@@ -75,10 +87,20 @@ export interface CanonicalDeal {
   expires_at: string | null; // RFC3339 Z
   show_expiry: boolean;
   stats: { saves: number; votes: number; hides: number; opens: number };
-  // Render verbatim, never derive client-side. Null on the fallback_popular
-  // path (spec §F4), so consumers must handle null.
-  // Collab extension: similar_save_count + similar_user_names for social proof
-  why_for_you: { display: string; similar_save_count?: number; similar_user_names?: string[] } | null;
+  // Render verbatim, never derive client-side. Null only when there is nothing
+  // true to say — the fallback_popular path with no favourite and no alert
+  // match — so consumers must still handle null.
+  // Collab extension: similar_save_count + similar_user_names for social proof.
+  // Placement extension: saved_pin and matched_alerts explain why a card is at
+  // the top of the page. The server already orders on them; these are for
+  // display, not for re-sorting client-side.
+  why_for_you: {
+    display: string;
+    similar_save_count?: number;
+    similar_user_names?: string[];
+    matched_alerts?: string[];
+    saved_pin?: boolean;
+  } | null;
   viewer_state: {
     saved: boolean;
     voted: boolean;
@@ -90,6 +112,8 @@ export interface CanonicalDeal {
 
 export interface FeedResponse {
   personalization: Personalization;
+  profile_type?: ProfileType;
+  signal_count?: number;
   needs_onboarding: boolean;
   deals: CanonicalDeal[];
   next_cursor: string | null;

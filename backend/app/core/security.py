@@ -11,9 +11,14 @@ complex portions where access was broader than expected:
 
 from __future__ import annotations
 
+import hmac
 import ipaddress
 import urllib.parse
-from typing import Final
+from typing import Annotated, Final
+
+from fastapi import Header
+
+from backend.app.core.errors import APIError, ErrorCode
 
 ALLOWED_FEED_DOMAINS: Final[set[str]] = {
     "slickdeals.net",
@@ -26,6 +31,34 @@ ALLOWED_FEED_DOMAINS: Final[set[str]] = {
 
 MAX_RESPONSE_BYTES: Final[int] = 2 * 1024 * 1024  # 2MB
 ALLOWED_SCHEMES: Final[set[str]] = {"https"}
+
+#: Header carrying the shared secret for the §6.8 internal surface.
+INTERNAL_TOKEN_HEADER: Final[str] = "X-Internal-Token"
+
+
+def require_internal_token(
+    token: Annotated[str | None, Header(alias=INTERNAL_TOKEN_HEADER)] = None,
+) -> None:
+    """Gate the §6.8 job and export endpoints on a shared secret.
+
+    Fails closed. With `INTERNAL_API_TOKEN` unset every internal call is
+    refused, because the alternative — treating "unconfigured" as "open" — is
+    how the surface came to be publicly reachable in the deployed build in the
+    first place. A deployment that wants these endpoints has to say so.
+
+    Compared with `compare_digest`: these are short strings and the comparison
+    is cheap, so there is no reason to leak their prefix through timing.
+    """
+    from backend.app.core.config import get_settings
+
+    expected = get_settings().internal_api_token
+    if not expected:
+        raise APIError(
+            ErrorCode.FORBIDDEN,
+            "Internal endpoints are disabled. Set INTERNAL_API_TOKEN to enable them.",
+        )
+    if not token or not hmac.compare_digest(token, expected):
+        raise APIError(ErrorCode.FORBIDDEN, "Invalid or missing internal token.")
 
 
 def _is_private_host(host: str) -> bool:

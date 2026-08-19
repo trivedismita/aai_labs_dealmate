@@ -29,8 +29,11 @@ from sqlalchemy.orm import Session
 
 from backend.app.core.errors import responses
 from backend.app.db.session import get_session
+from features.alerts.backend.matching import match_new_deal
+from features.deals.backend.taxonomy import CATEGORY_SLUGS
 from features.deals.backend.taxonomy import MERCHANT_IDS as TAXONOMY_MERCHANT_IDS
 from features.deals.backend.models import Deal
+from features.profile.backend.embedding import embed_deal
 from features.ingestion.backend.models import RssFeed, RssSeenGuid
 from features.ingestion.backend.normalize import (
     _merchant_from_envelope,
@@ -260,24 +263,45 @@ def poll_rss_feed(feed_id: str, db: Session = Depends(get_session)) -> RssPollRe
             deal_status = canon["status"]
             published_at = now if deal_status == "published" else None
 
-            # FK guards: merchants and categories only seed taxonomy allowlist
+            # FK guards. `deals` foreign-keys both merchant_id and
+            # category_slug, and the normalizer can produce values for either
+            # that the taxonomy does not seed — but the two want opposite
+            # treatment, because they are different kinds of claim.
+            #
+            # Merchant is skipped rather than relabelled: defaulting to
+            # "amazon" satisfies the foreign key by storing a false fact about
+            # who is selling, and that fact is load-bearing downstream —
+            # W_MERCHANT scores it and `why_for_you` renders it, so a Zappos
+            # deal would be recommended *because* the user likes Amazon and
+            # then labelled Amazon on the card. `skipped_merchant` is what this
+            # endpoint's own description already promises here.
             raw_merchant_id = canon["merchant"]["id"]
-            merchant_id = (
-                raw_merchant_id
-                if raw_merchant_id in TAXONOMY_MERCHANT_IDS
-                else "amazon"
-            )
-            # SlickDeals often yields electronics.gaming which is not in categories table
-            raw_category = canon["category"]
-            try:
-                from features.deals.backend.taxonomy import CATEGORIES as TAX_CATS
+            if raw_merchant_id not in TAXONOMY_MERCHANT_IDS:
+                result.skipped_merchant += 1
+                db.add(RssSeenGuid(feed_id=feed_id, guid=guid))
+                existing_guids.add(guid)
+                continue
+            merchant_id = raw_merchant_id
 
-                allowed_cats = set(TAX_CATS.keys())
-                category_slug = (
-                    raw_category if raw_category in allowed_cats else "electronics"
-                )
-            except Exception:
-                category_slug = "electronics"
+            # Category degrades to its parent instead, because the parent is
+            # still true — `electronics.gaming` is not a seeded slug but the
+            # deal genuinely is electronics, and every leaf's parent is seeded.
+            # Blanket-defaulting to "electronics" would be a guess for a
+            # `home.*` deal, and category is the single heaviest ranking term
+            # (W_CATEGORY 4.0) as well as what alerts match on.
+            raw_category = canon["category"]
+            if raw_category in CATEGORY_SLUGS:
+                category_slug = raw_category
+            elif raw_category.split(".", maxsplit=1)[0] in CATEGORY_SLUGS:
+                category_slug = raw_category.split(".", maxsplit=1)[0]
+            else:
+                # Nothing true left to say; storing a wrong category is worse
+                # than not storing the deal, since it misroutes every ranking
+                # and alert decision that follows.
+                result.errors.append(f"{guid}: unmapped category {raw_category}"[:300])
+                db.add(RssSeenGuid(feed_id=feed_id, guid=guid))
+                existing_guids.add(guid)
+                continue
 
             deal_row = Deal(
                 deal_id=canon["deal_id"],
@@ -305,10 +329,35 @@ def poll_rss_feed(feed_id: str, db: Session = Depends(get_session)) -> RssPollRe
                     "model_version"
                 ),
             )
+            # Embedded here, not left for the nightly backfill. A deal with a
+            # NULL embedding is ordered `nullslast` by the pgvector recall in
+            # feed/service.py, so once the corpus passes MAX_CANDIDATES an
+            # unembedded deal is not merely unranked — it is cut from the
+            # candidate set before scoring and can never appear in a
+            # personalised feed. Live RSS is precisely the case the vector
+            # exists for: these deals mostly land in the catch-all `electronics`
+            # category, where taxonomy matching cannot separate them and only
+            # the title text carries the signal.
+            deal_row.embedding = embed_deal(
+                deal_row.title,
+                deal_row.category_slug,
+                list(deal_row.attributes or []),
+                deal_row.brand_slug,
+                deal_row.merchant_id,
+                deal_row.description,
+            )
             db.add(deal_row)
             db.add(RssSeenGuid(feed_id=feed_id, guid=guid))
             existing_guids.add(guid)
             result.enqueued += 1
+
+            # §6.6: alerts are new_deals_only, and this path publishes directly
+            # rather than going through deals.py's publish endpoint — so
+            # without this an alert never fires for an ingested deal, which is
+            # every deal on the live feed.
+            if deal_row.status == "published":
+                db.flush()
+                match_new_deal(db, deal_row)
         except Exception as exc:
             result.errors.append(f"{guid}: {exc}"[:300])
             db.rollback()

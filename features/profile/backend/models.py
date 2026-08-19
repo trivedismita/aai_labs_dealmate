@@ -20,6 +20,14 @@ from backend.app.db.types import VECTOR_DIM, Money, SlugArray, Timestamptz, Vect
 class TasteProfile(Base):
     __tablename__ = "taste_profiles"
     __table_args__ = (
+        sa.CheckConstraint(
+            "source IN ('explicit', 'implicit')", name="taste_profile_source_enum"
+        ),
+        sa.Index(
+            "ix_taste_profiles_implicit_nudged",
+            "last_nudged_at",
+            postgresql_where=sa.text("source = 'implicit'"),
+        ),
         sa.CheckConstraint("price_min IS NULL OR price_min >= 0", name="price_min_non_negative"),
         sa.CheckConstraint("price_max IS NULL OR price_max >= 0", name="price_max_non_negative"),
         sa.CheckConstraint(
@@ -69,6 +77,20 @@ class TasteProfile(Base):
     taste_vector: Mapped[list[float] | None] = mapped_column(
         Vector(VECTOR_DIM),
         comment="Never returned to a client. NULL means the feed takes the fallback_popular path.",
+    )
+
+    # Added by migration 0004 — see that file for why provenance is tracked.
+    source: Mapped[str] = mapped_column(
+        sa.Text,
+        nullable=False,
+        server_default=sa.text("'explicit'"),
+        comment="explicit = the user answered onboarding; implicit = derived from behaviour",
+    )
+    signal_count: Mapped[int] = mapped_column(
+        sa.Integer,
+        nullable=False,
+        server_default=sa.text("0"),
+        comment="Engagement events an implicit profile was derived from; 0 for explicit",
     )
 
     last_nudged_at: Mapped[datetime | None] = mapped_column(

@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import hashlib
 import re
+import urllib.parse
 import uuid
 from datetime import timezone
 from typing import Any
@@ -150,6 +151,24 @@ def _extract_all_prices(*blobs: str) -> list[str]:
 
 
 def _merchant_from_envelope(env: dict[str, Any]) -> dict[str, Any]:
+    # The link is where the deal actually sends the user, which makes its host
+    # the strongest evidence of who is selling — stronger than a slug scraped
+    # out of aggregator prose. Checked first for that reason.
+    #
+    # It was not checked at all before, and the consequence reached much further
+    # than merchant labelling: every RSS item fell through to the "unverified"
+    # last resort below, `merchant_conf` became 0.6, and 0.6 is the minimum over
+    # the critical fields, so `overall_conf` could never reach the 0.7 that
+    # `status = published` requires. Every ingested deal was pinned at
+    # needs_review, and `load_feed` only selects published rows — so live
+    # polling filled the table with deals no feed could ever show.
+    host = (urllib.parse.urlparse(env.get("url") or "").hostname or "").lower()
+    host = host.removeprefix("www.")
+    if host:
+        for merch in MERCHANT_MAP.values():
+            if host == merch["domain"] or host.endswith("." + merch["domain"]):
+                return merch
+
     # 1P: cap html at 2000 chars to prevent ReDoS on STORE_SLUG_RE
     html = (env.get("content_html") or "")[:2000] + (env.get("summary_html") or "")[
         :2000

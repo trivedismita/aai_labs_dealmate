@@ -4,10 +4,22 @@ Two paths, one response shape:
 
 - taste profile present → deterministic re-score over the published candidate
   set, `why_for_you` built from the fields that actually matched
-- no taste profile → popularity fallback, `why_for_you: null` on every card
+- no taste profile → popularity fallback, highest-engagement deals first
 
 Both are non-empty whenever any published deal exists, which is what makes
 "skippable onboarding" and "immediately receive a non-empty feed" compatible.
+
+Placement runs *above* both paths and applies to either, because it is driven
+by things the user stated outright rather than by anything inferred:
+
+- **Favourites** open the page. Read from `user_deal_states.saved`, the column
+  `POST /v1/events` writes, so a save on one device pins the deal on the next.
+- **Alert matches** follow, via `alert_matches` (§F6). An alert is a standing
+  request in the user's own words, so it outranks a guess about their taste.
+
+Both are gated on the session, not on onboarding. Someone who skipped
+onboarding has no taste profile but can still have saved a deal and written an
+alert, and those are precisely the signals worth honouring.
 
 Retrieval and ranking are separate jobs, done by different mechanisms:
 
@@ -31,6 +43,7 @@ shape.
 
 from __future__ import annotations
 
+import math
 import uuid
 from decimal import Decimal
 
@@ -38,6 +51,9 @@ import sqlalchemy as sa
 from sqlalchemy.orm import Session
 
 from backend.app.core.pagination import decode_cursor, encode_cursor
+from backend.app.core.security import sanitize_why_for_you
+from features.alerts.backend.models import Alert as AlertModel
+from features.alerts.backend.models import AlertMatch as AlertMatchModel
 from features.auth.backend.models import User as UserModel
 from features.deals.backend.models import Attribute as AttributeModel
 from features.deals.backend.models import Brand as BrandModel
@@ -77,10 +93,43 @@ W_MERCHANT = 1.0
 W_IN_BUDGET = 2.5
 W_OVER_BUDGET = -2.0
 W_DISCOUNT = 1.5
+#: Global engagement, as a tiebreaker among deals that match the taste equally
+#: well. Before this, `_popularity` ranked only the non-onboarded feed, so once
+#: a user onboarded two equally-matching deals were separated by publication
+#: date alone — the one 500 people saved and the one nobody saved ranked the
+#: same. Deliberately small: `_engagement` is log-scaled and tops out near 6 for
+#: a runaway hit, so this contributes at most ~1.5, below a category match (4.0)
+#: and comparable to a parent-category match. Popularity breaks ties; it does
+#: not decide what the feed is about.
+W_POPULARITY = 0.25
 #: Cosine similarity, already in [-1, 1]. Weighted to sit between a category
 #: match and an attribute match: strong enough to surface a semantically close
 #: deal the taxonomy missed, not strong enough to outrank an explicit choice.
 W_SIMILARITY = 3.0
+
+#: Placement tiers, applied before score. The ordering encodes how *explicit*
+#: the user was, which is a stronger signal than anything inferred:
+#:
+#:   0  saved — they already told us this one matters, so it opens the page
+#:   1  alert-matched — they wrote a standing request for exactly this
+#:   2  everything else, ordered by the score for the active path
+#:
+#: Tiers rather than additive weights because the two scoring paths are on
+#: different scales — taste scores land around 0-15, popularity is an unbounded
+#: engagement count — so no single constant means the same thing in both. A tier
+#: does. The cost is that a saved deal outranks a perfect fresh match; that is
+#: the intended reading of "favourites at the beginning of the page".
+TIER_SAVED = 0
+TIER_ALERT = 1
+#: Cold start only. With a taste profile the collaborative signal is a boost
+#: blended into the score, because taste is the stronger evidence and should
+#: decide. Without one it is the *only* personal evidence there is, and blending
+#: it into global engagement loses every time: a neighbour's single save scores
+#: 2·log1p(1) ≈ 1.4 against a viral deal's log1p(400) ≈ 6.0, so "what people
+#: like you saved" would never outrank "what everyone saved" — which is the
+#: whole distinction the cold-start path exists to draw.
+TIER_COLLAB = 2
+TIER_RANKED = 3
 
 
 #: Images are served from an object store keyed by `deals.image_key` (§3.5).
@@ -153,18 +202,41 @@ def load_feed(
             .order_by(DealModel.published_at.desc().nullslast())
         )
 
-    rows = db.execute(query.limit(MAX_CANDIDATES)).all()
+    # The candidate set has to be at least as large as the page being asked
+    # for, or the cap silently truncates the answer. PR #25 raised the API's
+    # DEFAULT_LIMIT to 1000 to "fetch all deals" for the demo, which a fixed
+    # 200-row candidate query would have quietly capped at 200 — the request
+    # would succeed, return a fifth of the corpus, and report no next_cursor,
+    # which reads as "that is all the deals there are".
+    candidate_cap = max(MAX_CANDIDATES, limit)
+    rows = db.execute(query.limit(candidate_cap)).all()
     candidates = [
         (deal, merchant, float(sim or 0.0))
         for deal, merchant, sim in rows
         if deal.deal_id not in hidden
     ]
 
-    # People-based collab — only for signed-in personalized users (privacy + perf)
+    # Favourites and alert matches, resolved before ranking rather than as a
+    # separate tab. Both are read off the session, not off the taste profile: a
+    # user who skipped onboarding can still have saved a deal and written an
+    # alert, and those are the only explicit signals they have given us.
+    pinned_ids = _saved_deal_ids(db, user) - hidden
+    alert_labels = _alert_labels_by_deal(db, user)
+    alert_ids = set(alert_labels) - hidden
+
+    # People-based collab. Gated on being signed in (privacy: it reads other
+    # users' saves) but no longer on being personalized — that gate is what
+    # made onboarding-skip a dead end. Someone with no taste profile is exactly
+    # who benefits most from "people who saved what you saved also saved this",
+    # and co-saves are available from their first save, without waiting for the
+    # nightly job to derive them a profile.
+    #
+    # Resolved before the top-up below, so a neighbour's pick can be rescued
+    # from beyond the candidate cap the same way a favourite is.
     similar_users_raw = []
     collab_deals_raw = []
     boost_map: dict[uuid.UUID, float] = {}
-    if personalized and user is not None:
+    if user is not None:
         try:
             similar_users_raw = find_similar_users(db, user.id, limit=10)
             if similar_users_raw:
@@ -177,26 +249,62 @@ def load_feed(
             collab_deals_raw = []
             boost_map = {}
 
+    # The candidate set is capped at MAX_CANDIDATES, so a favourite, an alert
+    # match, or a neighbour's pick sitting past that cut would never be ranked
+    # at all. Topping up by id is what makes placement a guarantee rather than a
+    # tendency — without it the promise holds only while the corpus is smaller
+    # than the cap.
+    collab_ids = set(boost_map) - hidden
+    missing = (pinned_ids | alert_ids | collab_ids) - {
+        deal.deal_id for deal, _, _ in candidates
+    }
+    if missing:
+        candidates.extend(
+            _load_by_ids(db, missing, taste.taste_vector if use_vector and taste else None)
+        )
+
     if personalized:
         assert taste is not None
 
-        def _final_score(row) -> float:
+        def _rank_score(row) -> float:
             deal, _merchant, sim = row
             base = _score(deal, taste, sim)
             collab = boost_map.get(deal.deal_id, 0.0)
             return base + collab
-
-        ranked = sorted(
-            candidates,
-            key=lambda row: (-_final_score(row), _published_key(row[0])),
-        )
     else:
-        # Popularity, not recency: a brand-new deal nobody has engaged with is a
-        # worse first impression than a week-old one everybody saved.
-        ranked = sorted(
-            candidates,
-            key=lambda row: (-_popularity(row[0]), _published_key(row[0])),
-        )
+        # The skipped-onboarding path. Engagement, not recency: a brand-new deal
+        # nobody has touched is a worse first impression than a week-old one
+        # everybody saved.
+        #
+        # Plus the collaborative boost, which with no taste profile is the only
+        # *personal* term available — it is what turns "the popular deals" into
+        # "the deals people who save what you save also saved". Both terms are
+        # log-scaled so they are commensurate; the old unbounded popularity
+        # count would have drowned the boost the moment a deal passed a few
+        # dozen saves.
+        def _rank_score(row) -> float:
+            return _engagement(row[0]) + boost_map.get(row[0].deal_id, 0.0)
+
+    def _tier(deal_id: uuid.UUID) -> int:
+        if deal_id in pinned_ids:
+            return TIER_SAVED
+        if deal_id in alert_ids:
+            return TIER_ALERT
+        if not personalized and deal_id in boost_map:
+            return TIER_COLLAB
+        return TIER_RANKED
+
+    # One sort for both paths. Tier decides placement, score decides order
+    # within a tier, publication date breaks the remaining ties so the sequence
+    # never wobbles between two requests that saw the same data.
+    ranked = sorted(
+        candidates,
+        key=lambda row: (
+            _tier(row[0].deal_id),
+            -_rank_score(row),
+            _published_key(row[0]),
+        ),
+    )
 
     start = _cursor_index(cursor)
     page = ranked[start : start + limit]
@@ -215,14 +323,29 @@ def load_feed(
             deal,
             merchant,
             state=states.get(deal.deal_id),
+            # A card gets an explanation whenever there is something true to say.
+            # Before, that meant "only on the personalised path"; a saved deal or
+            # an alert match is an explicit user signal that can be explained
+            # without any taste profile at all, which is what keeps the skipped-
+            # onboarding feed from being a wall of unexplained cards.
             why=_why_for_you(
                 deal,
-                taste,
+                taste if personalized else None,
                 labels,
                 collab=collab_by_id.get(deal.deal_id),
                 similar_users=similar_users_raw,
+                alerts=alert_labels.get(deal.deal_id, []),
+                saved=deal.deal_id in pinned_ids,
             )
-            if personalized
+            if (
+                personalized
+                or deal.deal_id in pinned_ids
+                or deal.deal_id in alert_ids
+                # A neighbour-driven card can explain itself without a taste
+                # profile — "saved by people like you" is exactly the reason it
+                # is on a cold-start feed, and it is the only reason available.
+                or deal.deal_id in collab_by_id
+            )
             else None,
         )
         for deal, merchant, _similarity in page
@@ -253,13 +376,33 @@ def load_feed(
         for cd in collab_deals_raw
     ]
 
+    if personalized and similar_users_raw:
+        personalization = "taste_vector_collab"
+    elif personalized:
+        personalization = "taste_vector"
+    elif similar_users_raw:
+        # No taste profile, but neighbours were found from co-saves. Named
+        # distinctly so the client can say "based on people like you" rather
+        # than the flatly untrue "most popular".
+        personalization = "similar_users"
+    else:
+        personalization = "fallback_popular"
+
     return FeedResponse(
-        personalization="taste_vector_collab"
-        if (personalized and similar_users_raw)
-        else ("taste_vector" if personalized else "fallback_popular"),
-        # Only a signed-in user can be mid-onboarding. A visitor has nothing to
-        # complete yet, so nagging them would be noise.
-        needs_onboarding=user is not None and not personalized,
+        personalization=personalization,
+        profile_type=(taste.source if taste is not None else "none"),
+        signal_count=(taste.signal_count if taste is not None else 0),
+        # Only a signed-in user can be mid-onboarding; a visitor has nothing to
+        # complete, so nagging them would be noise.
+        #
+        # Two reasons to prompt, and both are needed. `not personalized` covers
+        # having no usable profile — including the case of an explicit row that
+        # selected nothing, which testing `source` alone silently let through:
+        # such a user got the popularity feed *and* no way out of it. The
+        # `implicit` clause adds the case a usable-profile test misses, where we
+        # rank fine off a guess the user can still beat in thirty seconds.
+        needs_onboarding=user is not None
+        and (not personalized or taste.source == "implicit"),
         deals=deals,
         next_cursor=next_cursor,
         similar_users=similar_out,
@@ -348,7 +491,27 @@ def _score(deal: DealModel, taste: TasteProfile, similarity: float = 0.0) -> flo
 
     score += _budget_score(deal.price_current, taste)
     score += W_DISCOUNT * ((deal.price_discount_pct or 0) / 100)
+    score += W_POPULARITY * _engagement(deal)
     return score
+
+
+def _engagement(deal: DealModel) -> float:
+    """Log-scaled global engagement. The one definition, used by both paths.
+
+    Log rather than linear because the difference between 1 save and 10 is real
+    information about a deal and the difference between 400 and 500 is noise —
+    a linear term would let one viral deal dominate every feed it matches. It
+    also keeps this commensurate with the collaborative boost, which is
+    likewise logarithmic; the previous unbounded popularity count shared a sum
+    with that boost and silently drowned it.
+
+    Weights mirror how much each action commits the user: a save is the
+    strongest signal short of buying, an open the weakest. Hides subtract on
+    the same scale, because a deal people actively dismiss is a worse
+    recommendation however well it matches.
+    """
+    positive = deal.stats_saves + 0.5 * deal.stats_votes + 0.2 * deal.stats_opens
+    return math.log1p(max(0.0, positive)) - math.log1p(max(0, deal.stats_hides))
 
 
 def _budget_score(price: Decimal, taste: TasteProfile) -> float:
@@ -361,48 +524,70 @@ def _budget_score(price: Decimal, taste: TasteProfile) -> float:
     return W_IN_BUDGET
 
 
-def _popularity(deal: DealModel) -> float:
-    """Saves are the strongest intent signal, opens the weakest; hides subtract."""
-    return (
-        3.0 * deal.stats_saves
-        + 2.0 * deal.stats_votes
-        + 0.5 * deal.stats_opens
-        - 2.0 * deal.stats_hides
-    )
-
-
 def _why_for_you(
     deal: DealModel,
     taste: TasteProfile | None,
     labels: dict[str, str],
     collab=None,
     similar_users=None,
+    alerts: list[str] | None = None,
+    saved: bool = False,
 ) -> WhyForYou:
     """§8.5: this string is rendered verbatim, so it is built from the taxonomy
     labels the user chose — never from how the ranking works.
 
     Extended with collab social proof: when deal was saved by similar users,
     we append 'Saved by N people who love X' without exposing emails.
-    """
-    assert taste is not None
-    matched_categories = [
-        c for c in (taste.categories or []) if c == deal.category_slug
-    ]
-    matched_attributes = [
-        a for a in (deal.attributes or []) if a in set(taste.attributes or [])
-    ]
-    matched_brand = (
-        deal.brand_slug if deal.brand_slug in set(taste.brands or []) else None
-    )
-    in_budget = taste.price_max is not None and deal.price_current <= taste.price_max
 
-    parts = [_category_path(deal.category_slug, labels)]
-    parts += [_label(a, labels) for a in matched_attributes[:2]]
-    if matched_brand:
-        parts.append(_label(matched_brand, labels))
-    if in_budget:
-        parts.append(f"Under ${int(taste.price_max):,}")
+    `taste` is None on the skipped-onboarding path. There the only honest things
+    to say are the two the user stated outright — that they saved it, and that
+    it answers an alert they wrote — so the explanation degrades to those rather
+    than disappearing.
+    """
+    matched_categories: list[str] = []
+    matched_attributes: list[str] = []
+    matched_brand: str | None = None
+    in_budget = False
+    parts: list[str] = []
+
+    # Ordered to mirror the placement tiers: whatever put the card here is the
+    # first thing the card says about itself.
+    if saved:
+        parts.append("In your favourites")
+
+    matched_alerts = [
+        cleaned for cleaned in (sanitize_why_for_you(a) for a in (alerts or [])) if cleaned
+    ]
+    if matched_alerts:
+        # The user's own words, from alerts.raw_nl_input, so the card reads back
+        # the request they actually wrote. Sanitised on the way in: `display` is
+        # rendered verbatim by the client and this is the only component of it
+        # that a user controls.
+        parts.append(f'Matches your alert "{matched_alerts[0]}"')
+
+    if taste is not None:
+        matched_categories = [
+            c for c in (taste.categories or []) if c == deal.category_slug
+        ]
+        matched_attributes = [
+            a for a in (deal.attributes or []) if a in set(taste.attributes or [])
+        ]
+        matched_brand = (
+            deal.brand_slug if deal.brand_slug in set(taste.brands or []) else None
+        )
+        in_budget = taste.price_max is not None and deal.price_current <= taste.price_max
+
+        parts.append(_category_path(deal.category_slug, labels))
+        parts += [_label(a, labels) for a in matched_attributes[:2]]
+        if matched_brand:
+            parts.append(_label(matched_brand, labels))
+        if in_budget:
+            parts.append(f"Under ${int(taste.price_max):,}")
+        elif deal.price_discount_pct:
+            parts.append(f"{deal.price_discount_pct}% off")
     elif deal.price_discount_pct:
+        # No profile to match against, but the discount is a fact about the deal
+        # rather than a claim about the user, so it is still safe to state.
         parts.append(f"{deal.price_discount_pct}% off")
 
     # Collab social proof
@@ -433,6 +618,8 @@ def _why_for_you(
         display=" · ".join(part for part in parts if part),
         similar_save_count=similar_save_count,
         similar_user_names=similar_names,
+        matched_alerts=matched_alerts,
+        saved_pin=saved,
     )
 
 
@@ -479,6 +666,67 @@ def _hidden_deal_ids(db: Session, user: UserModel | None) -> set[uuid.UUID]:
         )
     ).all()
     return set(rows)
+
+
+def _saved_deal_ids(db: Session, user: UserModel | None) -> set[uuid.UUID]:
+    """The favourites, which open the page.
+
+    Read from `user_deal_states.saved` — the same column `POST /v1/events`
+    writes — so a save made on one device pins the deal on every other one.
+    """
+    if user is None:
+        return set()
+    rows = db.scalars(
+        sa.select(UserDealState.deal_id).where(
+            UserDealState.user_id == user.id, UserDealState.saved.is_(True)
+        )
+    ).all()
+    return set(rows)
+
+
+def _alert_labels_by_deal(db: Session, user: UserModel | None) -> dict[uuid.UUID, list[str]]:
+    """deal_id → the user's own wording for each active alert it satisfies.
+
+    Joined through `alert_matches`, which the publish path populates (§F6), so
+    this is a lookup rather than a re-run of the matcher. Only active alerts
+    count: pausing an alert should stop it shaping the feed immediately, which
+    is the same promise `hide` makes in §F4.
+    """
+    if user is None:
+        return {}
+    rows = db.execute(
+        sa.select(AlertMatchModel.deal_id, AlertModel.raw_nl_input)
+        .join(AlertModel, AlertModel.id == AlertMatchModel.alert_id)
+        .where(AlertModel.user_id == user.id, AlertModel.status == "active")
+        .order_by(AlertMatchModel.matched_at.desc().nullslast())
+    ).all()
+
+    labels: dict[uuid.UUID, list[str]] = {}
+    for deal_id, raw in rows:
+        labels.setdefault(deal_id, []).append(raw)
+    return labels
+
+
+def _load_by_ids(
+    db: Session, deal_ids: set[uuid.UUID], taste_vector=None
+) -> list[tuple[DealModel, MerchantModel, float]]:
+    """Fetch specific published deals that the capped recall query missed.
+
+    Carries the same similarity expression as the main query when a taste vector
+    is in play, so a topped-up row is scored on the same basis as one that
+    arrived through recall rather than being handed a silent zero.
+    """
+    similarity = (
+        (1 - DealModel.embedding.cosine_distance(taste_vector)).label("similarity")
+        if taste_vector is not None
+        else sa.literal(0.0).label("similarity")
+    )
+    rows = db.execute(
+        sa.select(DealModel, MerchantModel, similarity)
+        .join(MerchantModel, MerchantModel.id == DealModel.merchant_id)
+        .where(DealModel.status == "published", DealModel.deal_id.in_(deal_ids))
+    ).all()
+    return [(deal, merchant, float(sim or 0.0)) for deal, merchant, sim in rows]
 
 
 def _viewer_states(

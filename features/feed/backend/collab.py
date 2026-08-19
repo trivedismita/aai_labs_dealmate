@@ -171,6 +171,29 @@ def _saved_deal_ids(db: Session, user_id: uuid.UUID) -> set[uuid.UUID]:
     return set(rows)
 
 
+def _saved_deal_ids_bulk(
+    db: Session, user_ids: list[uuid.UUID]
+) -> dict[uuid.UUID, set[uuid.UUID]]:
+    """Saved deals for many users in one round trip.
+
+    This used to be one query per candidate inside the scoring loop — up to
+    MAX_USERS_SCANNED of them, plus another per returned user to recount saves,
+    on every feed request for every signed-in user. Fine against the seed
+    corpus, quadratic against a real one. Covered by ix_user_deal_states_saved.
+    """
+    if not user_ids:
+        return {}
+    rows = db.execute(
+        sa.select(UserDealState.user_id, UserDealState.deal_id).where(
+            UserDealState.user_id.in_(user_ids), UserDealState.saved.is_(True)
+        )
+    ).all()
+    saved: dict[uuid.UUID, set[uuid.UUID]] = defaultdict(set)
+    for user_id, deal_id in rows:
+        saved[user_id].add(deal_id)
+    return saved
+
+
 def find_similar_users(
     db: Session,
     current_user_id: uuid.UUID,
@@ -183,11 +206,17 @@ def find_similar_users(
     Returns sorted descending similarity.
     """
     current_taste = db.get(TasteProfile, current_user_id)
-    if current_taste is None:
-        return []
 
     # For behavioral overlap, preload current saved set once
     current_saved = _saved_deal_ids(db, current_user_id)
+
+    # No profile is no longer a dead end. A user who skipped onboarding has no
+    # taste row until the nightly job derives one, but co-saves are a real
+    # signal available immediately — and neighbours are exactly what such a
+    # user needs, since there is nothing else to rank them by. Taste Jaccard
+    # simply scores 0 and the behavioural term carries the comparison.
+    if current_taste is None and not current_saved:
+        return []
 
     # Candidate taste profiles excluding self
     q = (
@@ -199,32 +228,33 @@ def find_similar_users(
     )
     rows = db.execute(q).all()
 
+    candidate_ids = [
+        taste.user_id
+        for taste, _ in rows
+        if not (exclude_user_ids and taste.user_id in exclude_user_ids)
+    ]
+    saved_by_user = _saved_deal_ids_bulk(db, candidate_ids)
+
     scored: list[tuple[float, TasteProfile, UserModel, dict, float, float]] = []
 
     for taste, user in rows:
         if exclude_user_ids and taste.user_id in exclude_user_ids:
             continue
 
-        taste_score, details = _taste_jaccard(current_taste, taste)
-
-        # behavioral Jaccard via saved sets — avoid N+1 by lazy: only compute if taste_score > 0 or we have current saves
-        if current_saved or taste_score > 0:
-            other_saved = _saved_deal_ids(db, taste.user_id)
-            if current_saved or other_saved:
-                inter = len(current_saved & other_saved)
-                union = (
-                    len(current_saved | other_saved)
-                    if (current_saved | other_saved)
-                    else 0
-                )
-                behav = inter / union if union else 0.0
-            else:
-                behav = 0.0
+        if current_taste is not None:
+            taste_score, details = _taste_jaccard(current_taste, taste)
         else:
-            behav = 0.0
-            other_saved = set()
+            taste_score, details = 0.0, {}
 
-        cos = _cosine(current_taste.taste_vector, taste.taste_vector)
+        other_saved = saved_by_user.get(taste.user_id, set())
+        union_size = len(current_saved | other_saved)
+        behav = len(current_saved & other_saved) / union_size if union_size else 0.0
+
+        cos = (
+            _cosine(current_taste.taste_vector, taste.taste_vector)
+            if current_taste is not None
+            else 0.0
+        )
         cos_boost = 0.05 * cos if cos > 0.5 else 0.0  # hash vectors ~0, ignored
 
         final = 0.7 * taste_score + 0.3 * behav + cos_boost
@@ -243,24 +273,10 @@ def find_similar_users(
         )
         if "@" in display:
             display = display.split("@")[0]
-        # For social proof, count total saves of that user
-        saved_count = (
-            len(_saved_deal_ids(db, taste.user_id))
-            if "other_saved" not in locals()
-            else len(other_saved)
-        )  # type: ignore
-        # Actually recompute saved_count properly per user to avoid reuse bug:
-        saved_count = (
-            db.scalar(
-                sa.select(sa.func.count())
-                .select_from(UserDealState)
-                .where(
-                    UserDealState.user_id == taste.user_id,
-                    UserDealState.saved.is_(True),
-                )
-            )
-            or 0
-        )
+        # Read off the bulk map rather than re-querying per result. The previous
+        # version did both — a leaked `other_saved` from the scoring loop, then
+        # a per-user COUNT to correct for it.
+        saved_count = len(saved_by_user.get(taste.user_id, ()))
 
         result.append(
             SimilarUser(
@@ -268,11 +284,13 @@ def find_similar_users(
                 display_name=display,
                 similarity=round(final, 3),
                 shared_categories=_intersection(
-                    current_taste.categories, taste.categories
+                    current_taste.categories if current_taste else [], taste.categories
                 ),
-                shared_brands=_intersection(current_taste.brands, taste.brands),
+                shared_brands=_intersection(
+                    current_taste.brands if current_taste else [], taste.brands
+                ),
                 shared_merchants=_intersection(
-                    current_taste.merchants, taste.merchants
+                    current_taste.merchants if current_taste else [], taste.merchants
                 ),
                 taste_overlap=round(taste_overlap, 3),
                 behavioral_overlap=round(behav_overlap, 3),

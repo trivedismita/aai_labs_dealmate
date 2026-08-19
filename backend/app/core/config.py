@@ -33,6 +33,11 @@ class Settings:
     auth_cookie_secure: bool = field(
         default_factory=lambda: _flag("AUTH_COOKIE_SECURE", "1")
     )
+    #: Shared secret for the §6.8 internal jobs. Empty disables that surface
+    #: entirely rather than leaving it open — see `require_internal_token`.
+    internal_api_token: str = field(
+        default_factory=lambda: os.getenv("INTERNAL_API_TOKEN", "").strip()
+    )
 
     # An empty `deals` table serves the reference card instead of an empty list,
     # so a fresh clone renders something and the contract tests can assert on

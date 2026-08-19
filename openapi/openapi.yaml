@@ -1528,6 +1528,14 @@ paths:
           type: string
           default: jsonl
           title: Format
+      - name: X-Internal-Token
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: X-Internal-Token
       responses:
         '200':
           description: JSONL, one correction per line
@@ -1656,10 +1664,24 @@ paths:
       tags:
       - internal
       summary: Force the behavioural nudge job
-      description: Runs the §F5 nudge immediately instead of waiting for 02:00 UTC. Exists because a four-week
-        project only gets about three nightly cycles before demo — without it the behavioural loop is
-        undemonstrable.
-      operationId: recompute_taste_vectors_internal_taste_recompute_post
+      description: 'Runs the §F5 nudge immediately instead of waiting for the scheduled run. Exists because
+        the loop is otherwise only observable on the schedule''s cadence, which is too slow to demo against
+        or debug.
+
+
+        `users_processed` counts profiles examined; `vectors_updated` counts those whose taste vector
+        actually moved. The two differ when a user engaged only with deals that carry no embedding, which
+        is worth seeing rather than hiding behind a single number.'
+      operationId: recompute_taste_internal_taste_recompute_post
+      parameters:
+      - name: X-Internal-Token
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: X-Internal-Token
       requestBody:
         content:
           application/json:
@@ -1681,7 +1703,6 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
-      x-dealmate-implementation: contract-only
   /internal/digest/run:
     post:
       tags:
@@ -1691,6 +1712,15 @@ paths:
         this twice produces exactly one send row per user per week by construction. Safe to re-run during
         a demo.
       operationId: run_digest_internal_digest_run_post
+      parameters:
+      - name: X-Internal-Token
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: X-Internal-Token
       requestBody:
         content:
           application/json:
@@ -1741,6 +1771,14 @@ paths:
         schema:
           type: string
           title: Feed Id
+      - name: X-Internal-Token
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: X-Internal-Token
       responses:
         '200':
           description: Successful Response
@@ -1778,6 +1816,14 @@ paths:
         schema:
           type: string
           title: Feed Id
+      - name: X-Internal-Token
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: X-Internal-Token
       requestBody:
         required: true
         content:
@@ -1805,12 +1851,27 @@ paths:
       summary: List all RSS feeds with dynamic config
       description: List all RSS feeds with current TTL, enabled flag and poll status.
       operationId: list_rss_feeds_internal_ingest_rss_feeds_get
+      parameters:
+      - name: X-Internal-Token
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: X-Internal-Token
       responses:
         '200':
           description: Successful Response
           content:
             application/json:
               schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
   /health:
     get:
       tags:
@@ -2443,7 +2504,9 @@ components:
           anyOf:
           - $ref: '#/components/schemas/WhyForYou'
           - type: 'null'
-          description: Null on every card of the fallback_popular path
+          description: 'Null only when there is nothing true to say: the fallback_popular path with no
+            favourite and no alert match. A saved deal or an alert match is explained even without a taste
+            profile.'
         published_at:
           anyOf:
           - type: string
@@ -2509,7 +2572,24 @@ components:
           - taste_vector
           - fallback_popular
           - taste_vector_collab
+          - similar_users
           title: Personalization
+        profile_type:
+          type: string
+          enum:
+          - explicit
+          - implicit
+          - none
+          title: Profile Type
+          description: explicit = the user answered onboarding; implicit = derived from what they engaged
+            with; none = not enough signal yet. Lets the UI offer onboarding to an implicit user without
+            nagging one who already answered.
+          default: none
+        signal_count:
+          type: integer
+          title: Signal Count
+          description: Engagement events behind an implicit profile; 0 otherwise.
+          default: 0
         needs_onboarding:
           type: boolean
           title: Needs Onboarding
@@ -2771,6 +2851,12 @@ components:
           - type: 'null'
           title: User Id
           description: Omit to recompute every user with new events
+        force:
+          type: boolean
+          title: Force
+          description: Recompute every profile, not just those with new events. For an embedder or VECTOR_DIM
+            change, where every stored vector is stale.
+          default: false
       type: object
       title: RecomputeRequest
     RecomputeResponse:
@@ -3216,6 +3302,18 @@ components:
           type: array
           title: Similar User Names
           description: Anonymized display names for social proof
+        matched_alerts:
+          items:
+            type: string
+          type: array
+          title: Matched Alerts
+          description: The user's own wording for each active alert this deal satisfies, sanitized. Empty
+            when the deal matched no alert.
+        saved_pin:
+          type: boolean
+          title: Saved Pin
+          description: This deal is in the viewer's favourites and is pinned to the top.
+          default: false
       type: object
       required:
       - display

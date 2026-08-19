@@ -15,7 +15,7 @@ import os
 import uuid
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI, Request
+from fastapi import Depends, FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
@@ -124,6 +124,7 @@ async def lifespan(app: FastAPI):
 
 
 from backend.app.core.errors import REQUEST_ID_HEADER, register_exception_handlers
+from backend.app.core.security import require_internal_token
 from features.alerts.backend.api.v1.alerts import router as alerts_router
 from features.alerts.backend.api.v1.digest import router as digest_router
 from features.alerts.backend.api.v1.internal import router as alerts_internal_router
@@ -245,13 +246,24 @@ for router in (
     feed_router,
     alerts_router,
     digest_router,
-    # Internal surface — jobs and the research export.
+):
+    app.include_router(router)
+
+# Internal surface — jobs and the research export. The "internal" tag was the
+# only thing marking these as non-public, and a tag is documentation, not a
+# control: every one of them was reachable from the internet, and the deployed
+# build does serve /internal/ingest/* through CloudFront today. That was
+# survivable while they were fixtures. It stopped being survivable when
+# /internal/taste/recompute became real, because `{"force": true}` re-embeds
+# every taste profile in the database — an unauthenticated request that costs
+# a full table scan plus a vector blend per user.
+for router in (
     deals_internal_router,
     profile_internal_router,
     alerts_internal_router,
     ingestion_internal_router,
 ):
-    app.include_router(router)
+    app.include_router(router, dependencies=[Depends(require_internal_token)])
 
 
 class HealthResponse(BaseModel):

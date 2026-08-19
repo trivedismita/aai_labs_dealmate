@@ -40,6 +40,7 @@ from features.deals.backend.models import Deal
 from features.profile.backend.embedding import (
     compute_explicit_vector,
     compute_taste_vector,
+    embed_deal,
 )
 from features.profile.backend.models import TasteProfile
 
@@ -213,6 +214,20 @@ def seed_deals(db) -> tuple[int, int]:
             # Staggered so "newest" is a meaningful sort in the seeded feed.
             published_at=NOW - timedelta(hours=index * 5 + 1),
             updated_at=NOW,
+            # Embedded here rather than left for backfill_embeddings.py. A deal
+            # with a NULL embedding is still a candidate (0002 orders nullslast)
+            # but contributes nothing to W_SIMILARITY, so a freshly seeded
+            # database ranked as if pgvector were switched off — and did it
+            # silently, because the taxonomy path still returns a plausible
+            # feed. The publish path (deals.py) already embeds on write; seeding
+            # is the only way a published deal reaches the table without one.
+            embedding=embed_deal(
+                item.title,
+                category_slug=item.category,
+                attributes=item.attributes,
+                brand_slug=item.brand,
+                merchant_id=item.merchant,
+            ),
         )
 
         existing = db.scalar(sa.select(Deal).where(Deal.canonical_url == canonical_url))

@@ -262,6 +262,13 @@ export function FeedClient({
               Showing popular deals while your taste profile loads.
             </p>
           )}
+          {currentPersonalization === "similar_users" && (
+            <p className="mb-4 text-[13px] text-ink-secondary">
+              Based on{" "}
+              <span className="font-semibold text-ink">people who saved what you saved</span>
+              . Tell us what you like to make this sharper.
+            </p>
+          )}
           {currentPersonalization === "taste_vector_collab" && (
             <p className="mb-4 text-[13px] text-ink-secondary">
               Boosted with <span className="font-semibold text-ink">people like you</span> · {similarUsers?.length ?? 0} similar users, {collabDealIds?.size ?? 0} collab candidates

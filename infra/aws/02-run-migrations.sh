@@ -63,9 +63,7 @@ if ! MIGRATE_SG_ID="$(aws_ ec2 describe-security-groups \
     --query GroupId --output text)"
 fi
 
-DB_SG_ID="$(aws_ ec2 describe-security-groups \
-  --filters "Name=group-name,Values=$DB_SG_NAME" "Name=vpc-id,Values=$VPC_ID" \
-  --query 'SecurityGroups[0].GroupId' --output text)"
+resolve_db_sg
 
 # Source is the migrate task's group, not a CIDR: the rule stays correct when
 # Fargate hands the task a different private IP on every run.
@@ -143,17 +141,52 @@ TASK_DEF_ARN="$(aws_ ecs register-task-definition \
 # --------------------------------------------------------------------------- #
 # Run it
 # --------------------------------------------------------------------------- #
-# assignPublicIp=ENABLED because the default VPC's subnets have an internet
-# gateway but no NAT. Without it the task cannot reach the ECR endpoint and
-# fails at image pull with a CannotPullContainerError that reads like a
-# permissions problem. In a VPC with private subnets plus NAT, set it DISABLED.
+# A Fargate task needs a route to ECR, S3 (layers), CloudWatch Logs and Secrets
+# Manager. Three topologies, and picking the wrong one fails at image pull with
+# a CannotPullContainerError that reads like a permissions problem:
+#
+#   public subnets + IGW  -> assignPublicIp=ENABLED
+#   private subnets + NAT -> DISABLED
+#   no egress at all      -> DISABLED, and interface endpoints must exist
+#
+# dealmate-vpc is the third case: SCP p-u7m871v6 blocks Internet Gateway
+# creation account-wide, so there is no IGW to assign a public IP from and
+# ENABLED simply fails. Detect rather than assume — this is the setting most
+# likely to be wrong when the script is reused in another account.
+
+if [ -z "${ASSIGN_PUBLIC_IP:-}" ]; then
+  if aws_ ec2 describe-internet-gateways \
+       --filters "Name=attachment.vpc-id,Values=$VPC_ID" \
+       --query 'InternetGateways[0].InternetGatewayId' --output text 2>/dev/null | grep -q '^igw-'; then
+    ASSIGN_PUBLIC_IP=ENABLED
+  else
+    ASSIGN_PUBLIC_IP=DISABLED
+  fi
+fi
+log "assignPublicIp=$ASSIGN_PUBLIC_IP"
+
+# With no IGW the interface endpoints are the only path off the task, so the
+# task's group has to be allowed to talk to them on 443. Skipped when the
+# migrate group *is* the endpoint group, which is already self-referencing.
+if [ "$ASSIGN_PUBLIC_IP" = "DISABLED" ]; then
+  for esg in $(aws_ ec2 describe-vpc-endpoints \
+      --filters "Name=vpc-id,Values=$VPC_ID" \
+      --query 'VpcEndpoints[?VpcEndpointType==`Interface`].Groups[].GroupId' \
+      --output text | tr '\t' '\n' | sort -u); do
+    [ "$esg" = "$MIGRATE_SG_ID" ] && continue
+    aws_ ec2 authorize-security-group-ingress --group-id "$esg" \
+      --protocol tcp --port 443 --source-group "$MIGRATE_SG_ID" >/dev/null 2>&1 \
+      && log "allowed 443 to endpoint group $esg" \
+      || log "443 to endpoint group $esg already allowed"
+  done
+fi
 
 SUBNET_CSV="$(printf '%s' "$SUBNET_IDS" | tr ' ' ',' | sed 's/,$//')"
 
 log "running migration task"
 TASK_ARN="$(aws_ ecs run-task --cluster "$CLUSTER" --launch-type FARGATE \
   --task-definition "$TASK_DEF_ARN" \
-  --network-configuration "awsvpcConfiguration={subnets=[$SUBNET_CSV],securityGroups=[$MIGRATE_SG_ID],assignPublicIp=ENABLED}" \
+  --network-configuration "awsvpcConfiguration={subnets=[$SUBNET_CSV],securityGroups=[$MIGRATE_SG_ID],assignPublicIp=$ASSIGN_PUBLIC_IP}" \
   --query 'tasks[0].taskArn' --output text)"
 if [ -z "$TASK_ARN" ] || [ "$TASK_ARN" = "None" ]; then
   die "run-task returned no task — check the ECS service quota and subnet capacity"

@@ -5,11 +5,26 @@ name: Deploy Prod to AWS 105 (236087862727) - Auto-Reflect
 # App Runner has AutoDeploymentsEnabled=True so it auto-restarts.
 # See Google Doc tab t.8uon66l414sb for full architecture.
 #
-# Setup (already done per doc, but if you recreate account):
+# Setup — run infra/aws/05-github-oidc.sh, which is the source of truth:
 # - OIDC provider: arn:aws:iam::236087862727:oidc-provider/token.actions.githubusercontent.com
 # - Role: arn:aws:iam::236087862727:role/GitHubActionsDealmateDeploy
-#   trust: repo:metainternal-aai/aai-labs-dealmate:* , aud: sts.amazonaws.com
 # - Policies: ECR Full, AppRunner Full, ECS Full, CloudFront Full, S3 Full
+#
+# The trust policy subject is NOT the documented public-GitHub form
+# `repo:<org>/<repo>:*`. This enterprise issues an extended claim carrying the
+# numeric org and repo IDs:
+#
+#   repo:metainternal-aai@276698425/aai-labs-dealmate@1318746682:ref:refs/heads/main
+#
+# A `repo:metainternal-aai/*:*` pattern does not match it (the `/` after the org
+# name is an `@` here), so every run failed AccessDenied on
+# sts:AssumeRoleWithWebIdentity while looking correctly configured from the
+# GitHub side. Confirm the live claim in CloudTrail before editing the trust
+# policy — do not copy the form from AWS's public docs:
+#
+#   aws cloudtrail lookup-events --region us-west-2 \
+#     --lookup-attributes AttributeKey=EventName,AttributeValue=AssumeRoleWithWebIdentity \
+#     --max-results 1 --query 'Events[0].Username' --output text
 
 on:
   push:
@@ -75,57 +90,87 @@ jobs:
       # may not have yet (0004 adds taste_profiles.source), and a service that
       # boots against an older schema fails on its first query rather than
       # degrading. Runs as a one-off Fargate task because RDS is not publicly
-      # accessible, so the runner cannot reach it directly — the task
-      # definition and role come from infra/aws/02-run-migrations.sh.
+      # accessible, so the runner cannot reach it directly.
+      #
+      # Delegates to the same script an operator runs by hand. An inline copy
+      # drifted from it immediately: it looked for a default VPC (this account
+      # has none) and set assignPublicIp=ENABLED (no IGW exists to assign from),
+      # so it could only ever have failed. One implementation, exercised both
+      # ways, is the point.
       - name: Apply database migrations
         run: |
           set -euo pipefail
-          CLUSTER=dealmate-ops
-          FAMILY=dealmate-migrate
-          if ! aws ecs describe-task-definition --task-definition "$FAMILY" --region "$AWS_REGION" >/dev/null 2>&1; then
-            echo "::error::$FAMILY task definition missing. Run infra/aws/02-run-migrations.sh once to create it."
-            exit 1
-          fi
-          SUBNETS=$(aws ec2 describe-subnets --region "$AWS_REGION" \
-            --filters "Name=vpc-id,Values=$(aws ec2 describe-vpcs --filters Name=isDefault,Values=true --query 'Vpcs[0].VpcId' --output text --region "$AWS_REGION")" \
-            --query 'Subnets[].[AvailabilityZone,SubnetId]' --output text | sort -u -k1,1 | awk '{print $2}' | paste -sd,)
-          SG=$(aws ec2 describe-security-groups --region "$AWS_REGION" \
-            --filters "Name=group-name,Values=dealmate-migrate-sg" --query 'SecurityGroups[0].GroupId' --output text)
-          TASK=$(aws ecs run-task --cluster "$CLUSTER" --launch-type FARGATE \
-            --task-definition "$FAMILY" --region "$AWS_REGION" \
-            --network-configuration "awsvpcConfiguration={subnets=[$SUBNETS],securityGroups=[$SG],assignPublicIp=ENABLED}" \
-            --query 'tasks[0].taskArn' --output text)
-          aws ecs wait tasks-stopped --cluster "$CLUSTER" --tasks "$TASK" --region "$AWS_REGION"
-          CODE=$(aws ecs describe-tasks --cluster "$CLUSTER" --tasks "$TASK" --region "$AWS_REGION" \
-            --query 'tasks[0].containers[0].exitCode' --output text)
-          aws logs get-log-events --log-group-name /ecs/dealmate-migrate \
-            --log-stream-name "ecs/migrate/${TASK##*/}" --region "$AWS_REGION" \
-            --query 'events[].message' --output text 2>/dev/null | sed 's/^/    /' || true
-          # Deliberately fatal: deploying code against an unmigrated database
-          # is the failure this step exists to prevent, so it must not proceed.
-          [ "$CODE" = "0" ] || { echo "::error::migration exited $CODE"; exit 1; }
+          # The tag just pushed, not :latest — migrate with the schema belonging
+          # to the image this run is about to deploy.
+          IMAGE_TAG="$BACKEND_TAG" ./infra/aws/02-run-migrations.sh
 
       - name: Update App Runner backend service
         run: |
           set -euo pipefail
           SERVICE_ARN=$(aws apprunner list-services --query "ServiceSummaryList[?ServiceName=='dealmate-api'].ServiceArn" --output text --region "$AWS_REGION")
-          if [ -n "$SERVICE_ARN" ] && [ "$SERVICE_ARN" != "None" ]; then
-            echo "Updating backend service $SERVICE_ARN to $BACKEND_TAG"
-            aws apprunner update-service --service-arn "$SERVICE_ARN" --source-configuration "ImageRepository={ImageIdentifier=$ECR_REGISTRY/dealmate-backend:$BACKEND_TAG,ImageRepositoryType=ECR,ImageConfiguration={Port=8000}},AutoDeploymentsEnabled=true" --region "$AWS_REGION"
-          else
-            echo "Backend service not found (maybe ECS path?), skipping explicit update - AutoDeploymentsEnabled should handle latest tag"
+          if [ -z "$SERVICE_ARN" ] || [ "$SERVICE_ARN" = "None" ]; then
+            echo "::error::App Runner service dealmate-api not found in $AWS_REGION"
+            exit 1
           fi
+          echo "Updating backend service $SERVICE_ARN to $BACKEND_TAG"
+          # update-service REPLACES SourceConfiguration wholesale, so read the live
+          # config and swap only the image tag. Passing a hand-built ImageRepository
+          # would drop the runtime env vars, the Secrets Manager refs (DATABASE_URL,
+          # CSRF_SECRET) and the AccessRoleArn the private ECR pull depends on.
+          aws apprunner describe-service --service-arn "$SERVICE_ARN" --region "$AWS_REGION" \
+            --query "Service.SourceConfiguration" --output json > /tmp/backend-src.json
+          jq --arg img "$ECR_REGISTRY/dealmate-backend:$BACKEND_TAG" \
+            '.ImageRepository.ImageIdentifier = $img' /tmp/backend-src.json > /tmp/backend-src.new.json
+          OP_ID=$(aws apprunner update-service --service-arn "$SERVICE_ARN" \
+            --source-configuration "file:///tmp/backend-src.new.json" \
+            --region "$AWS_REGION" --query "OperationId" --output text)
+          echo "BACKEND_SERVICE_ARN=$SERVICE_ARN" >> "$GITHUB_ENV"
+          echo "BACKEND_OP_ID=$OP_ID" >> "$GITHUB_ENV"
 
       - name: Update App Runner frontend service
         run: |
           set -euo pipefail
           SERVICE_ARN=$(aws apprunner list-services --query "ServiceSummaryList[?ServiceName=='dealmate-web'].ServiceArn" --output text --region "$AWS_REGION")
-          if [ -n "$SERVICE_ARN" ] && [ "$SERVICE_ARN" != "None" ]; then
-            echo "Updating frontend service $SERVICE_ARN to $FRONTEND_TAG"
-            aws apprunner update-service --service-arn "$SERVICE_ARN" --source-configuration "ImageRepository={ImageIdentifier=$ECR_REGISTRY/dealmate-frontend:$FRONTEND_TAG,ImageRepositoryType=ECR,ImageConfiguration={Port=3000}},AutoDeploymentsEnabled=true" --region "$AWS_REGION"
-          else
-            echo "Frontend service not found, skipping"
+          if [ -z "$SERVICE_ARN" ] || [ "$SERVICE_ARN" = "None" ]; then
+            echo "::error::App Runner service dealmate-web not found in $AWS_REGION"
+            exit 1
           fi
+          echo "Updating frontend service $SERVICE_ARN to $FRONTEND_TAG"
+          # Same wholesale-replacement caveat as the backend step above: dealmate-web
+          # carries no env vars today, but it does carry the ECR AccessRoleArn.
+          aws apprunner describe-service --service-arn "$SERVICE_ARN" --region "$AWS_REGION" \
+            --query "Service.SourceConfiguration" --output json > /tmp/frontend-src.json
+          jq --arg img "$ECR_REGISTRY/dealmate-frontend:$FRONTEND_TAG" \
+            '.ImageRepository.ImageIdentifier = $img' /tmp/frontend-src.json > /tmp/frontend-src.new.json
+          OP_ID=$(aws apprunner update-service --service-arn "$SERVICE_ARN" \
+            --source-configuration "file:///tmp/frontend-src.new.json" \
+            --region "$AWS_REGION" --query "OperationId" --output text)
+          echo "FRONTEND_SERVICE_ARN=$SERVICE_ARN" >> "$GITHUB_ENV"
+          echo "FRONTEND_OP_ID=$OP_ID" >> "$GITHUB_ENV"
+
+      - name: Wait for App Runner deployments
+        run: |
+          set -euo pipefail
+          # Without this the job goes green as soon as the API call is accepted, so a
+          # failed rollout looks like a successful deploy.
+          wait_for_op() {
+            name=$1; arn=$2; op=$3
+            echo "Waiting for $name operation $op"
+            for _ in $(seq 1 80); do
+              status=$(aws apprunner list-operations --service-arn "$arn" --region "$AWS_REGION" \
+                --query "OperationSummaryList[?Id=='$op'].Status" --output text)
+              case "$status" in
+                SUCCEEDED) echo "$name deploy SUCCEEDED"; return 0 ;;
+                # "" covers the brief window before a new operation is listable.
+                ""|PENDING|IN_PROGRESS) sleep 15 ;;
+                *) echo "::error::$name deploy ended in status $status"; return 1 ;;
+              esac
+            done
+            echo "::error::$name deploy did not finish within 20 minutes"
+            return 1
+          }
+          wait_for_op dealmate-api "$BACKEND_SERVICE_ARN" "$BACKEND_OP_ID"
+          wait_for_op dealmate-web "$FRONTEND_SERVICE_ARN" "$FRONTEND_OP_ID"
 
       - name: Invalidate CloudFront cache
         run: |

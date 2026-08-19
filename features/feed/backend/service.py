@@ -45,6 +45,7 @@ from __future__ import annotations
 
 import math
 import uuid
+from datetime import datetime, timezone
 from decimal import Decimal
 
 import sqlalchemy as sa
@@ -52,6 +53,7 @@ from sqlalchemy.orm import Session
 
 from backend.app.core.pagination import decode_cursor, encode_cursor
 from backend.app.core.security import sanitize_why_for_you
+from backend.app.core.wire import utcnow
 from features.alerts.backend.models import Alert as AlertModel
 from features.alerts.backend.models import AlertMatch as AlertMatchModel
 from features.auth.backend.models import User as UserModel
@@ -170,9 +172,16 @@ def load_feed(
     personalized = taste is not None and bool(taste.categories or taste.merchants)
 
     # pgvector recall (a81e208)
-    use_vector = (
-        personalized and taste is not None and taste.taste_vector is not None
-    )
+    use_vector = personalized and taste is not None and taste.taste_vector is not None
+
+    # Exclude expired deals — a deal whose expires_at is in the past is no
+    # longer actionable, and showing it as "expired" for days was the reported
+    # bug. Live SlickDeals have expires_at=NULL (no expiry), seeded demo data
+    # has short TTLs (6-60h) from seed time and is expired by now in prod.
+    now = utcnow()
+
+    def _not_expired():
+        return sa.or_(DealModel.expires_at.is_(None), DealModel.expires_at > now)
 
     if use_vector:
         assert taste is not None
@@ -189,7 +198,7 @@ def load_feed(
         query = (
             sa.select(DealModel, MerchantModel, similarity)
             .join(MerchantModel, MerchantModel.id == DealModel.merchant_id)
-            .where(DealModel.status == "published")
+            .where(DealModel.status == "published", _not_expired())
             # nullslast: a deal published before embeddings existed has none. It
             # still belongs in the candidate set, just behind everything scored.
             .order_by(sa.desc(similarity).nullslast())
@@ -198,7 +207,7 @@ def load_feed(
         query = (
             sa.select(DealModel, MerchantModel, sa.literal(0.0).label("similarity"))
             .join(MerchantModel, MerchantModel.id == DealModel.merchant_id)
-            .where(DealModel.status == "published")
+            .where(DealModel.status == "published", _not_expired())
             .order_by(DealModel.published_at.desc().nullslast())
         )
 
@@ -260,7 +269,9 @@ def load_feed(
     }
     if missing:
         candidates.extend(
-            _load_by_ids(db, missing, taste.taste_vector if use_vector and taste else None)
+            _load_by_ids(
+                db, missing, taste.taste_vector if use_vector and taste else None
+            )
         )
 
     if personalized:
@@ -556,7 +567,9 @@ def _why_for_you(
         parts.append("In your favourites")
 
     matched_alerts = [
-        cleaned for cleaned in (sanitize_why_for_you(a) for a in (alerts or [])) if cleaned
+        cleaned
+        for cleaned in (sanitize_why_for_you(a) for a in (alerts or []))
+        if cleaned
     ]
     if matched_alerts:
         # The user's own words, from alerts.raw_nl_input, so the card reads back
@@ -575,7 +588,9 @@ def _why_for_you(
         matched_brand = (
             deal.brand_slug if deal.brand_slug in set(taste.brands or []) else None
         )
-        in_budget = taste.price_max is not None and deal.price_current <= taste.price_max
+        in_budget = (
+            taste.price_max is not None and deal.price_current <= taste.price_max
+        )
 
         parts.append(_category_path(deal.category_slug, labels))
         parts += [_label(a, labels) for a in matched_attributes[:2]]
@@ -684,7 +699,9 @@ def _saved_deal_ids(db: Session, user: UserModel | None) -> set[uuid.UUID]:
     return set(rows)
 
 
-def _alert_labels_by_deal(db: Session, user: UserModel | None) -> dict[uuid.UUID, list[str]]:
+def _alert_labels_by_deal(
+    db: Session, user: UserModel | None
+) -> dict[uuid.UUID, list[str]]:
     """deal_id → the user's own wording for each active alert it satisfies.
 
     Joined through `alert_matches`, which the publish path populates (§F6), so
@@ -715,7 +732,11 @@ def _load_by_ids(
     Carries the same similarity expression as the main query when a taste vector
     is in play, so a topped-up row is scored on the same basis as one that
     arrived through recall rather than being handed a silent zero.
+
+    Also excludes expired so a favourite / alert / collab pin that has expired
+    does not get rescued past the cap — it was explicitly reported as a bug.
     """
+    now = utcnow()
     similarity = (
         (1 - DealModel.embedding.cosine_distance(taste_vector)).label("similarity")
         if taste_vector is not None
@@ -724,7 +745,11 @@ def _load_by_ids(
     rows = db.execute(
         sa.select(DealModel, MerchantModel, similarity)
         .join(MerchantModel, MerchantModel.id == DealModel.merchant_id)
-        .where(DealModel.status == "published", DealModel.deal_id.in_(deal_ids))
+        .where(
+            DealModel.status == "published",
+            DealModel.deal_id.in_(deal_ids),
+            sa.or_(DealModel.expires_at.is_(None), DealModel.expires_at > now),
+        )
     ).all()
     return [(deal, merchant, float(sim or 0.0)) for deal, merchant, sim in rows]
 

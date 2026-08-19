@@ -111,7 +111,7 @@ export default function SignupPage() {
                   value={displayName}
                   onChange={(event) => setDisplayName(event.target.value)}
                   className="h-11 rounded-2xl border border-border bg-white px-3 text-sm outline-none focus:border-fb"
-                  placeholder="Smita"
+                  placeholder="Your name"
                   autoComplete="name"
                 />
               </label>

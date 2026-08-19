@@ -362,7 +362,7 @@ export function ProfileForm({ mode }: ProfileFormProps) {
                     value={profile.displayName === 'there' ? '' : profile.displayName}
                     onChange={(event) => updateProfile({ displayName: event.target.value })}
                     className="h-11 rounded-2xl border border-border bg-white px-3 text-sm outline-none focus:border-fb"
-                    placeholder="Smita"
+                    placeholder="Your name"
                   />
                 </label>
                 <label className="grid gap-1.5 text-sm font-semibold text-ink">
@@ -627,7 +627,7 @@ export function ProfileForm({ mode }: ProfileFormProps) {
           {step === 1 && (
             <>
               <section className="rounded-3xl bg-white/70 p-4 md:p-5">
-                <h2 className="font-display text-2xl font-semibold text-ink">Step 1 — Categories (multi-select)</h2>
+                <h2 className="font-display text-2xl font-semibold text-ink">Step 1 — Categories</h2>
                 <p className="mt-1 text-sm text-ink-secondary">Choose at least 3 to personalize your feed.</p>
                 <div className="mt-4 flex flex-wrap gap-2">
                   {categoryOptions.map((category) => {
@@ -650,7 +650,7 @@ export function ProfileForm({ mode }: ProfileFormProps) {
                 <p className="mt-3 text-xs text-ink-secondary">{profile.categories.length}/{categoryOptions.length} selected {profile.categories.length >= 3 ? '✓' : '(need 3+ or 1+price)'}</p>
               </section>
               <section className="rounded-3xl bg-white/70 p-4 md:p-5">
-                <h2 className="font-display text-xl font-semibold text-ink">Attributes (typeahead, from deal enum)</h2>
+                <h2 className="font-display text-xl font-semibold text-ink">Attributes</h2>
                 <div className="mt-3 flex gap-2">
                   <input
                     value={attrInput}
@@ -704,7 +704,7 @@ export function ProfileForm({ mode }: ProfileFormProps) {
           {step === 2 && (
             <>
               <section className="rounded-3xl bg-white/70 p-4 md:p-5">
-                <h2 className="font-display text-2xl font-semibold text-ink">Step 2 — Budget & Merchants</h2>
+                <h2 className="font-display text-2xl font-semibold text-ink">Step 2 — Budget and merchants</h2>
                 <div className="mt-4 grid gap-4 sm:grid-cols-3">
                   <label className="grid gap-1.5 text-sm font-semibold text-ink">
                     Min price
@@ -731,7 +731,7 @@ export function ProfileForm({ mode }: ProfileFormProps) {
                 <p className="mt-2 text-xs text-ink-secondary">If you set a price, currency is required and max ≥ min.</p>
               </section>
               <section className="rounded-3xl bg-white/70 p-4 md:p-5">
-                <h2 className="font-display text-xl font-semibold text-ink">Merchants (allowlist — shared with Madhuri)</h2>
+                <h2 className="font-display text-xl font-semibold text-ink">Merchants</h2>
                 <div className="mt-4 flex flex-wrap gap-2">
                   {MERCHANT_OPTIONS.map((m) => {
                     const sel = profile.merchants.includes(m.id);
@@ -750,7 +750,7 @@ export function ProfileForm({ mode }: ProfileFormProps) {
           {step === 3 && (
             <>
               <section className="rounded-3xl bg-white/70 p-4 md:p-5">
-                <h2 className="font-display text-2xl font-semibold text-ink">Step 3 — Digest & Preview</h2>
+                <h2 className="font-display text-2xl font-semibold text-ink">Step 3 — Digest and preview</h2>
                 <label className="mt-2 flex items-center gap-3 text-sm font-semibold text-ink">
                   <input type="checkbox" checked={profile.digestOptIn} onChange={(e) => updateProfile({ digestOptIn: e.target.checked })} className="h-5 w-5 rounded border-border text-fb" />
                   Weekly digest — top-N personal deals
@@ -772,7 +772,7 @@ export function ProfileForm({ mode }: ProfileFormProps) {
                 <p className="mt-2 text-xs text-ink-secondary">One-click unsubscribe via token — no login required</p>
               </section>
               <section className="rounded-3xl bg-white/70 p-4 md:p-5">
-                <h2 className="font-display text-xl font-semibold text-ink">Preview — why-for-you (no model jargon)</h2>
+                <h2 className="font-display text-xl font-semibold text-ink">Preview — why you are seeing this</h2>
                 <div className="mt-3 grid gap-3">
                   {profile.categories.length === 0 ? (
                     <div className="rounded-2xl border border-dashed border-border bg-white/60 p-4 text-sm text-ink-secondary">Pick categories to see preview</div>

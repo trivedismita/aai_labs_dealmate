@@ -15,6 +15,11 @@ export function UserMenu() {
   const [displayName, setDisplayName] = useState('there');
   const [email, setEmail] = useState('');
   const [open, setOpen] = useState(false);
+  // Deletion asks twice, in place. A destructive, irreversible action one click
+  // from a menu that is otherwise all navigation is too easy to hit by accident.
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [error, setError] = useState('');
   const ref = useRef<HTMLDivElement>(null);
 
   // Sync with session: try API first, fallback to localStorage
@@ -70,6 +75,39 @@ export function UserMenu() {
     return () => document.removeEventListener('mousedown', onClick);
   }, [open]);
 
+  async function handleDelete() {
+    setDeleting(true);
+    try {
+      // §6.1: deletion is a mutating request, so it carries the double-submit
+      // CSRF token like every other one. Without it the server answers 403 and
+      // the account survives — which would look like a silent failure.
+      const csrf = document.cookie.match(/(?:^|; )dealmate_csrf=([^;]*)/);
+      const token = csrf ? decodeURIComponent(csrf[1]) : '';
+      const res = await fetch(buildApiUrl('/v1/users/me'), {
+        method: 'DELETE',
+        credentials: 'include',
+        headers: token ? { 'X-CSRF-Token': token } : {},
+      });
+      if (!res.ok && res.status !== 204) {
+        setDeleting(false);
+        setConfirmDelete(false);
+        setError('Could not delete the account. Please try again.');
+        return;
+      }
+    } catch {
+      setDeleting(false);
+      setConfirmDelete(false);
+      setError('Could not reach the server.');
+      return;
+    }
+    try {
+      window.localStorage.removeItem('dealmate.profile.v1');
+    } catch {}
+    setOpen(false);
+    router.push('/auth/signup');
+    router.refresh();
+  }
+
   async function handleLogout() {
     try {
       const csrf = document.cookie.match(/(?:^|; )dealmate_csrf=([^;]*)/);
@@ -105,8 +143,37 @@ export function UserMenu() {
       {open && (
         <div
           role="menu"
-          className="absolute right-0 mt-2 w-32 rounded-2xl border border-border bg-white p-1 shadow-floating"
+          className="absolute right-0 mt-2 w-56 rounded-2xl border border-border bg-white p-1 shadow-floating"
         >
+          {email && (
+            <div className="truncate px-3 pb-1 pt-2 text-xs text-ink-secondary" title={email}>
+              {email}
+            </div>
+          )}
+
+          <button
+            role="menuitem"
+            onClick={() => {
+              setOpen(false);
+              router.push('/profile');
+            }}
+            className="w-full rounded-xl px-3 py-2 text-left text-sm font-semibold text-ink hover:bg-ink/5"
+          >
+            Taste profile
+          </button>
+          <button
+            role="menuitem"
+            onClick={() => {
+              setOpen(false);
+              router.push('/alerts');
+            }}
+            className="w-full rounded-xl px-3 py-2 text-left text-sm font-semibold text-ink hover:bg-ink/5"
+          >
+            Alerts
+          </button>
+
+          <div className="my-1 h-px bg-border" />
+
           <button
             role="menuitem"
             onClick={handleLogout}
@@ -114,6 +181,47 @@ export function UserMenu() {
           >
             Log out
           </button>
+
+          {confirmDelete ? (
+            <div className="rounded-xl bg-discount-bg px-3 py-2">
+              <p className="text-xs font-semibold text-discount">
+                Delete your account permanently? Saved deals and alerts go with it.
+              </p>
+              <div className="mt-2 flex gap-2">
+                <button
+                  role="menuitem"
+                  onClick={handleDelete}
+                  disabled={deleting}
+                  className="rounded-lg bg-discount px-2 py-1 text-xs font-bold text-white disabled:opacity-60"
+                >
+                  {deleting ? 'Deleting…' : 'Yes, delete'}
+                </button>
+                <button
+                  onClick={() => setConfirmDelete(false)}
+                  className="rounded-lg px-2 py-1 text-xs font-semibold text-ink hover:bg-ink/5"
+                >
+                  Cancel
+                </button>
+              </div>
+            </div>
+          ) : (
+            <button
+              role="menuitem"
+              onClick={() => {
+                setError('');
+                setConfirmDelete(true);
+              }}
+              className="w-full rounded-xl px-3 py-2 text-left text-sm font-semibold text-discount hover:bg-discount-bg"
+            >
+              Delete account
+            </button>
+          )}
+
+          {error && (
+            <p role="alert" className="px-3 py-2 text-xs font-semibold text-discount">
+              {error}
+            </p>
+          )}
         </div>
       )}
     </div>

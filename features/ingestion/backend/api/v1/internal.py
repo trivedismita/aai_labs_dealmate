@@ -20,11 +20,12 @@ Status: behaviour implemented for MVP — TTL + ETag/304 + guid/fingerprint dedu
 from __future__ import annotations
 
 import hashlib
+from typing import Annotated
 from datetime import datetime, timezone
 from decimal import Decimal
 
 import sqlalchemy as sa
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Body, Depends, HTTPException
 from sqlalchemy.orm import Session
 
 from backend.app.core.errors import responses
@@ -140,6 +141,35 @@ def poll_rss_feed(feed_id: str, db: Session = Depends(get_session)) -> RssPollRe
         feed.consecutive_errors = 0
         db.commit()
         return RssPollResult(polled=True, not_modified=True, items_seen=0)
+
+    return _ingest_feed_body(db, feed, raw, now, etag_resp, last_mod_resp)
+
+
+def _ingest_feed_body(
+    db: Session,
+    feed: RssFeed,
+    raw: bytes,
+    now: datetime,
+    etag_resp: str | None = None,
+    last_mod_resp: str | None = None,
+) -> RssPollResult:
+    """Parse a feed document and enqueue what is new.
+
+    Split out from `poll_rss_feed` so the bytes can arrive from somewhere
+    other than this process. Everything that makes ingestion correct lives
+    here — guid and fingerprint dedupe, the merchant and category FK guards,
+    embedding, alert matching — so a caller that supplies its own bytes gets
+    exactly the same treatment as one that fetched them.
+
+    The reason this matters in this deployment: the service runs with VPC
+    egress so it can reach a private RDS, the VPC has no NAT, and an
+    organisation SCP forbids creating an internet gateway. So the process
+    that can reach the database is precisely the one that cannot reach
+    slickdeals.net. Separating "fetch" from "ingest" lets the fetch happen
+    wherever there is internet and the ingest happen where there is a
+    database.
+    """
+    feed_id = feed.feed_id
 
     # 3. Parse — reuse prototype parsers
     is_atom = raw.lstrip().startswith(b"<feed")
@@ -366,12 +396,51 @@ def poll_rss_feed(feed_id: str, db: Session = Depends(get_session)) -> RssPollRe
     feed.last_polled_at = now
     feed.consecutive_errors = 0
     feed.last_error = None
+    # Only the poll path has these: they come from the response headers of a
+    # fetch this process made. A submitted body carries no validators we could
+    # replay, so they stay as they were rather than being cleared.
     if etag_resp:
         feed.etag = etag_resp
     if last_mod_resp:
         feed.last_modified = last_mod_resp
     db.commit()
     return result
+
+
+
+
+@router.post(
+    "/rss/{feed_id}/submit",
+    response_model=RssPollResult,
+    summary="Ingest a feed document fetched elsewhere",
+    description=(
+        "Takes the raw feed XML in the request body and runs it through the "
+        "same pipeline as `/poll` — guid and fingerprint dedupe, merchant and "
+        "category allowlist guards, embedding, alert matching. The only "
+        "difference is who performed the HTTP GET.\n\n"
+        "Exists because the two capabilities this service needs are mutually "
+        "exclusive in its deployment: reaching the private database requires "
+        "VPC egress, the VPC has no NAT, and an organisation policy forbids "
+        "creating an internet gateway. A caller that *does* have internet "
+        "fetches the bytes and posts them here.\n\n"
+        "No TTL guard: the caller owns its own cadence, and the guid dedupe "
+        "already makes a re-post of unchanged content a no-op."
+    ),
+    responses=responses(404),
+)
+def submit_rss_feed(
+    feed_id: str,
+    raw: Annotated[bytes, Body(media_type="application/xml")],
+    db: Session = Depends(get_session),
+) -> RssPollResult:
+    feed: RssFeed | None = db.get(RssFeed, feed_id)
+    if feed is None:
+        raise HTTPException(status_code=404, detail=f"feed {feed_id} not found")
+    if not feed.enabled:
+        return RssPollResult(polled=False, items_seen=0)
+    if not raw:
+        raise HTTPException(status_code=400, detail="empty body")
+    return _ingest_feed_body(db, feed, raw, datetime.now(timezone.utc))
 
 
 @router.patch(

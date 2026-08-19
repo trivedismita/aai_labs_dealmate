@@ -1,0 +1,97 @@
+name: Ingest RSS feeds
+
+# Fetches the configured feeds and posts them to the API.
+#
+# The fetch happens here rather than in the service because the two things
+# ingestion needs are mutually exclusive in this deployment: reaching the
+# private RDS requires App Runner VPC egress, the VPC has no NAT, and the
+# organisation SCP (p-u7m871v6) denies ec2:CreateInternetGateway — so a NAT
+# cannot be added either. The service that can reach the database therefore
+# cannot reach slickdeals.net, and its in-process poller fails every cycle
+# with "Network is unreachable".
+#
+# A GitHub runner has ordinary internet access and the API is public through
+# CloudFront, so the split costs nothing and needs no new AWS infrastructure.
+# `/internal/*` is token-gated; the token lives in the INTERNAL_API_TOKEN
+# secret.
+#
+# Requires two repository secrets:
+#   API_BASE            e.g. https://d2bwmbm0dvvreb.cloudfront.net
+#   INTERNAL_API_TOKEN  must match the value the service reads
+
+on:
+  schedule:
+    # Every 15 minutes. The feed's own ttl_minutes still governs how often a
+    # poll does real work, and guid dedupe makes a re-post of unchanged content
+    # a no-op, so a tighter cadence costs requests rather than duplicates.
+    - cron: "*/15 * * * *"
+  workflow_dispatch:
+    inputs:
+      feed_id:
+        description: "Single feed to ingest (blank = all enabled)"
+        required: false
+        default: ""
+
+concurrency:
+  # Overlapping runs would fetch the same items and race on the same guid
+  # inserts. Harmless — the PK rejects the loser — but pointless.
+  group: ingest-rss
+  cancel-in-progress: false
+
+jobs:
+  ingest:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Fetch feeds and submit
+        env:
+          API_BASE: ${{ secrets.API_BASE }}
+          INTERNAL_API_TOKEN: ${{ secrets.INTERNAL_API_TOKEN }}
+          ONLY_FEED: ${{ inputs.feed_id }}
+        run: |
+          set -euo pipefail
+          if [ -z "${API_BASE:-}" ] || [ -z "${INTERNAL_API_TOKEN:-}" ]; then
+            echo "::error::API_BASE and INTERNAL_API_TOKEN repository secrets are required"
+            exit 1
+          fi
+
+          # Ask the API which feeds it wants, rather than hardcoding a list
+          # here — enabling a feed stays a database change, as PR #23 intended.
+          feeds=$(curl -fsS -H "X-Internal-Token: $INTERNAL_API_TOKEN" \
+                    "$API_BASE/internal/ingest/rss/feeds" \
+                  | jq -r '.[] | select(.enabled) | "\(.feed_id)\t\(.url)"')
+
+          if [ -n "${ONLY_FEED:-}" ]; then
+            feeds=$(printf '%s\n' "$feeds" | awk -F'\t' -v f="$ONLY_FEED" '$1==f')
+          fi
+          [ -n "$feeds" ] || { echo "no enabled feeds"; exit 0; }
+
+          failures=0
+          while IFS=$'\t' read -r id url; do
+            [ -n "$id" ] || continue
+            echo "::group::$id"
+            # A single feed being unreachable must not abort the others: one
+            # dead source should not stop the rest of the catalogue updating.
+            if ! curl -fsS --max-time 30 -A "DealmateBot/0.1 (+github-actions)" \
+                   "$url" -o /tmp/feed.xml; then
+              echo "::warning::fetch failed for $id"
+              failures=$((failures + 1)); echo "::endgroup::"; continue
+            fi
+            echo "fetched $(wc -c < /tmp/feed.xml) bytes"
+
+            if ! curl -fsS --max-time 60 -X POST \
+                   -H "X-Internal-Token: $INTERNAL_API_TOKEN" \
+                   -H "Content-Type: application/xml" \
+                   --data-binary @/tmp/feed.xml \
+                   "$API_BASE/internal/ingest/rss/$id/submit" -o /tmp/res.json; then
+              echo "::warning::submit failed for $id"
+              failures=$((failures + 1)); echo "::endgroup::"; continue
+            fi
+            jq -c '{items_seen,enqueued,skipped_guid,skipped_merchant,errors:(.errors|length)}' /tmp/res.json
+            echo "::endgroup::"
+          done <<< "$feeds"
+
+          # Surfaced, not fatal: a transient upstream outage should not paint
+          # the whole schedule red, but a persistent one should be visible.
+          [ "$failures" -eq 0 ] || echo "::warning::$failures feed(s) failed this run"

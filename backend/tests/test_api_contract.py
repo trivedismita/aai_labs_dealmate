@@ -74,6 +74,7 @@ EXPECTED_OPERATIONS = {
     ("post", "/v1/digest/unsubscribe"),
     # §6.8 Internal
     ("post", "/internal/ingest/rss/{feed_id}/poll"),
+    ("post", "/internal/ingest/rss/{feed_id}/submit"),
     ("patch", "/internal/ingest/rss/{feed_id}/config"),
     ("get", "/internal/ingest/rss/feeds"),
     ("post", "/internal/taste/recompute"),
@@ -487,6 +488,7 @@ def test_unbuilt_endpoints_are_marked_contract_only():
         "PATCH /v1/alerts/{alert_id}",
         "PATCH /v1/deals/{deal_id}",
         "POST /internal/ingest/rss/{feed_id}/poll",
+        "POST /internal/ingest/rss/{feed_id}/submit",
         "POST /internal/taste/recompute",
         "POST /v1/alerts",
         "POST /v1/alerts/parse",

@@ -1794,6 +1794,67 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
+  /internal/ingest/rss/{feed_id}/submit:
+    post:
+      tags:
+      - internal
+      summary: Ingest a feed document fetched elsewhere
+      description: 'Takes the raw feed XML in the request body and runs it through the same pipeline as
+        `/poll` — guid and fingerprint dedupe, merchant and category allowlist guards, embedding, alert
+        matching. The only difference is who performed the HTTP GET.
+
+
+        Exists because the two capabilities this service needs are mutually exclusive in its deployment:
+        reaching the private database requires VPC egress, the VPC has no NAT, and an organisation policy
+        forbids creating an internet gateway. A caller that *does* have internet fetches the bytes and
+        posts them here.
+
+
+        No TTL guard: the caller owns its own cadence, and the guid dedupe already makes a re-post of
+        unchanged content a no-op.'
+      operationId: submit_rss_feed_internal_ingest_rss__feed_id__submit_post
+      parameters:
+      - name: feed_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Feed Id
+      - name: X-Internal-Token
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: X-Internal-Token
+      requestBody:
+        required: true
+        content:
+          application/xml:
+            schema:
+              type: string
+              contentMediaType: application/octet-stream
+              title: Raw
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RssPollResult'
+        '404':
+          description: Entity does not exist
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
   /internal/ingest/rss/{feed_id}/config:
     patch:
       tags:

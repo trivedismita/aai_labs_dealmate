@@ -314,3 +314,85 @@ def test_polling_the_same_feed_twice_does_not_duplicate(db, monkeypatch):
 
     assert second.skipped_guid == 1
     assert len(ingested(session, feed_id)) == 1
+
+
+def test_submit_ingests_a_body_fetched_elsewhere(db, monkeypatch):
+    """The whole point of the endpoint: bytes from a caller with internet get
+    the same treatment as bytes this process fetched itself."""
+    session, created = db
+    feed_id = make_feed(session, created)
+    body = rss_body(
+        ("g1", "LG C4 65 inch OLED TV $1296.99", "https://www.amazon.com/dp/lgc4"),
+        ("g2", "Nike Air Max $89", "https://www.nike.com/t/airmax"),
+    )
+
+    result = ingestion.submit_rss_feed(feed_id, raw=body, db=session)
+
+    deals = ingested(session, feed_id)
+    assert result.items_seen == 2
+    assert result.skipped_merchant == 1, "off-allowlist merchant guard did not run"
+    assert [d.merchant_id for d in deals] == ["amazon"]
+    assert deals[0].category_slug == "electronics.tv", "category guard did not run"
+    assert deals[0].embedding is not None, "embed-on-ingest did not run"
+
+
+def test_submit_and_poll_agree(db, monkeypatch):
+    """Equivalent bytes down both paths must produce equivalent rows. If they
+    diverge, one path is skipping a guard the other applies.
+
+    The two feeds carry different URLs on purpose: `deals.fingerprint` is a
+    global unique on the canonical URL, so reusing the same links would make
+    the second path correctly report skipped_existing_url and compare nothing.
+    """
+    session, created = db
+
+    polled_feed = make_feed(session, created)
+    poll(monkeypatch, session, polled_feed, rss_body(
+        ("p1", "Sony WH-1000XM5 $248", "https://www.amazon.com/dp/poll-xm5"),
+        ("p2", "LG C4 OLED TV $1296.99", "https://www.bestbuy.com/site/poll-lgc4"),
+        ("p3", "Nike Air Max $89", "https://www.nike.com/t/poll-airmax"),
+    ))
+    a = sorted((d.merchant_id, d.category_slug, str(d.status), d.embedding is not None)
+               for d in ingested(session, polled_feed))
+
+    submitted_feed = make_feed(session, created)
+    result = ingestion.submit_rss_feed(submitted_feed, raw=rss_body(
+        ("s1", "Sony WH-1000XM5 $248", "https://www.amazon.com/dp/sub-xm5"),
+        ("s2", "LG C4 OLED TV $1296.99", "https://www.bestbuy.com/site/sub-lgc4"),
+        ("s3", "Nike Air Max $89", "https://www.nike.com/t/sub-airmax"),
+    ), db=session)
+    b = sorted((d.merchant_id, d.category_slug, str(d.status), d.embedding is not None)
+               for d in ingested(session, submitted_feed))
+
+    assert a == b, f"paths diverged:\n  poll  ={a}\n  submit={b}"
+    assert result.skipped_merchant == 1, "submit path skipped the merchant guard"
+
+
+def test_submit_rejects_an_empty_body(db):
+    session, created = db
+    feed_id = make_feed(session, created)
+    with pytest.raises(Exception):
+        ingestion.submit_rss_feed(feed_id, raw=b"", db=session)
+
+
+def test_submit_on_an_unknown_feed_is_404(db):
+    session, _ = db
+    with pytest.raises(Exception):
+        ingestion.submit_rss_feed("no-such-feed", raw=b"<rss/>", db=session)
+
+
+def test_submit_respects_the_enabled_flag(db, monkeypatch):
+    """Disabling a feed must stop it ingesting regardless of who is pushing."""
+    session, created = db
+    feed_id = make_feed(session, created)
+    session.execute(
+        sa.update(RssFeed).where(RssFeed.feed_id == feed_id).values(enabled=False)
+    )
+    session.commit()
+
+    result = ingestion.submit_rss_feed(
+        feed_id, raw=rss_body(("g1", "LG C4 OLED TV $1296.99", "https://www.amazon.com/dp/x")), db=session
+    )
+
+    assert result.polled is False
+    assert ingested(session, feed_id) == []

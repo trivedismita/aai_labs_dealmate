@@ -5,11 +5,26 @@ name: Deploy Prod to AWS 105 (236087862727) - Auto-Reflect
 # App Runner has AutoDeploymentsEnabled=True so it auto-restarts.
 # See Google Doc tab t.8uon66l414sb for full architecture.
 #
-# Setup (already done per doc, but if you recreate account):
+# Setup — run infra/aws/05-github-oidc.sh, which is the source of truth:
 # - OIDC provider: arn:aws:iam::236087862727:oidc-provider/token.actions.githubusercontent.com
 # - Role: arn:aws:iam::236087862727:role/GitHubActionsDealmateDeploy
-#   trust: repo:metainternal-aai/aai-labs-dealmate:* , aud: sts.amazonaws.com
 # - Policies: ECR Full, AppRunner Full, ECS Full, CloudFront Full, S3 Full
+#
+# The trust policy subject is NOT the documented public-GitHub form
+# `repo:<org>/<repo>:*`. This enterprise issues an extended claim carrying the
+# numeric org and repo IDs:
+#
+#   repo:metainternal-aai@276698425/aai-labs-dealmate@1318746682:ref:refs/heads/main
+#
+# A `repo:metainternal-aai/*:*` pattern does not match it (the `/` after the org
+# name is an `@` here), so every run failed AccessDenied on
+# sts:AssumeRoleWithWebIdentity while looking correctly configured from the
+# GitHub side. Confirm the live claim in CloudTrail before editing the trust
+# policy — do not copy the form from AWS's public docs:
+#
+#   aws cloudtrail lookup-events --region us-west-2 \
+#     --lookup-attributes AttributeKey=EventName,AttributeValue=AssumeRoleWithWebIdentity \
+#     --max-results 1 --query 'Events[0].Username' --output text
 
 on:
   push:

@@ -36,12 +36,23 @@ actually is before changing anything.
 ./infra/aws/02-run-migrations.sh    # alembic upgrade head, as a one-off Fargate task
 ./infra/aws/03-wire-service.sh      # inject DATABASE_URL + INTERNAL_API_TOKEN, open 5432
 ./infra/aws/04-schedule-taste-nudge.sh  # hourly behavioural nudge
+./infra/aws/05-github-oidc.sh       # let the pipeline assume a role at all
 ```
 
 Run once, in order. After that, `git push` to `main` deploys on its own:
 `deploy-prod.yml` builds the images, applies migrations via the `dealmate-migrate`
 task definition that step 02 created, and only then updates the service. Step 02
 is therefore a prerequisite for the pipeline, not just a one-time convenience.
+
+**Steps 02 and 05 are what make the pipeline real, and both were missing.** Until
+2026-08-19 the deploy workflow had never once reached AWS: the role's trust
+policy used the public-GitHub subject form, which this enterprise's extended
+claim never matches, so every run failed `AccessDenied` on
+`sts:AssumeRoleWithWebIdentity`. Nothing surfaced it — a failed assume leaves
+`RoleLastUsed` empty, which reads as "never ran" — and prod moved only when
+someone pushed images by hand. Step 05 fixes the trust policy and verifies it
+against the subject CloudTrail actually recorded. See the header comment in
+`deploy-prod.yml` before editing that policy.
 
 **Step 04 is not optional if personalization matters.** It is the job that turns
 saves and votes into taste — deriving a profile for users who skipped onboarding

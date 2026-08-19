@@ -264,8 +264,21 @@ export function ProfileForm({ mode }: ProfileFormProps) {
       // the switch appears to work and never sends anything.
       const digestError = await saveDigestPref(csrf, profile.digestOptIn, profile.timezone);
       saveProfile(profile);
+      // Notify any mounted FeedClient that taste has changed so it can refetch immediately
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('dealmate:taste-updated'));
+        // Also broadcast via storage event for other tabs
+        try {
+          localStorage.setItem('dealmate:taste-updated-at', String(Date.now()));
+        } catch {}
+      }
       setMessage(digestError ? `Taste profile saved. ${digestError}` : 'Taste profile and digest preference saved.');
-      if (mode === 'onboarding') router.push('/feed');
+      if (mode === 'onboarding') {
+        router.refresh();
+        router.push('/feed');
+      } else {
+        router.refresh();
+      }
     } catch (e) {
       saveProfile(profile);
       const msg = e instanceof Error ? e.message : 'Unable to save taste profile.';
@@ -318,6 +331,13 @@ export function ProfileForm({ mode }: ProfileFormProps) {
           ? 'Ranking refreshed from your recent saves and votes.'
           : 'Nothing to refresh yet — save the profile first.',
       );
+      if (data.vector_updated && typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('dealmate:taste-updated'));
+        try {
+          localStorage.setItem('dealmate:taste-updated-at', String(Date.now()));
+        } catch {}
+        router.refresh();
+      }
     } catch (e) {
       setMessage('');
       setError(e instanceof Error ? e.message : 'Could not refresh the ranking.');

@@ -122,6 +122,15 @@ done
 # it omitted the access role entirely, which is the bug that would have broken
 # the ECR pull; preserving it correctly is what makes the grant necessary.
 #
+# That statement carries no iam:PassedToService condition, unlike the ECS one
+# just above it. App Runner does not populate the key on this call, so a
+# condition on it can never be satisfied — the statement silently stops
+# applying and the deploy fails with "no identity-based policy allows the
+# iam:PassRole action" while the policy plainly appears to allow it. Note that
+# simulate-principal-policy will happily report `allowed` if you hand it the
+# key yourself; simulate this one WITHOUT --context-entries, the way the real
+# caller sends it.
+#
 # Deliberately absent: iam:CreateRole, iam:AttachRolePolicy, iam:PutRolePolicy.
 # A pipeline that can attach policies to roles can grant itself anything.
 # 02-run-migrations.sh treats those as best-effort so CI proceeds without them.
@@ -151,8 +160,7 @@ aws iam put-role-policy --role-name "$ROLE_NAME" --policy-name dealmate-deploy-s
     {\"Sid\": \"PassEcrAccessRoleToAppRunner\",
      \"Effect\": \"Allow\",
      \"Action\": [\"iam:PassRole\"],
-     \"Resource\": \"arn:aws:iam::${ACCOUNT}:role/dealmateApprunnerEcrAccessRole\",
-     \"Condition\": {\"StringEquals\": {\"iam:PassedToService\": \"build.apprunner.amazonaws.com\"}}},
+     \"Resource\": \"arn:aws:iam::${ACCOUNT}:role/dealmateApprunnerEcrAccessRole\"},
     {\"Sid\": \"MigrationTaskLogs\",
      \"Effect\": \"Allow\",
      \"Action\": [\"logs:PutRetentionPolicy\", \"logs:GetLogEvents\", \"logs:DescribeLogStreams\"],

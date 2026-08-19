@@ -140,18 +140,56 @@ TIER_RANKED = 3
 IMAGE_CDN_BASE = "https://cdn.dealmate/img"
 
 
+def _normalize_feed_image_key(raw: str | None) -> str | None:
+    """Normalize image_key for feed: upgrade http and //-relative to https, reject data: etc."""
+    if not raw or not isinstance(raw, str):
+        return None
+    url = raw.strip().replace("&amp;", "&")
+    if not url:
+        return None
+    low = url.lower()
+    if (
+        low.startswith("data:")
+        or low.startswith("javascript:")
+        or low.startswith("blob:")
+    ):
+        return None
+    if url.startswith("//"):
+        url = "https:" + url
+    if low.startswith("http://"):
+        url = "https://" + url[7:]
+    # Basic host check — techbargains images are kept as-is per spec, not blocked
+    try:
+        import urllib.parse
+
+        parsed = urllib.parse.urlparse(url)
+        if not parsed.hostname or "." not in parsed.hostname:
+            return None
+    except Exception:
+        return None
+    return url
+
+
 def image_url_for(deal: DealModel) -> str | None:
     """The wire `image_url`, derived from `image_key` (§3.5).
 
     `image_source_url` is deliberately never used here: it is provenance, and
     merchant CDNs block hotlinking, so rendering it would give broken images.
+    We now also normalize http:// and // to https:// so feeds that historically
+    emitted http do not lose their preview — the DB CHECK requires https anyway.
     """
-    key = deal.image_key
+    raw_key = getattr(deal, "image_key", None)
+    if not raw_key:
+        return None
+    key = _normalize_feed_image_key(raw_key)
     if not key:
         return None
     if key.startswith("https://"):
         return key
-    return f"{IMAGE_CDN_BASE}/{key}"
+    # Object-store key: fall back to CDN base (fixture path). Will 404 locally,
+    # but DealCard's onError fallback shows initials rather than a broken img.
+    # Seed data stores full https URLs so this path is rarely hit in dev.
+    return f"{IMAGE_CDN_BASE}/{key.lstrip('/')}"
 
 
 def load_feed(

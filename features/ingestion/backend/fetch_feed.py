@@ -96,18 +96,112 @@ def fetch(url):
         return data
 
 
+def normalize_image_url(raw: str | None) -> str | None:
+    """Normalize a candidate image URL: trim, unescape, upgrade protocol.
+
+    - Decodes common HTML entities (&amp;)
+    - Upgrades //-relative and http:// to https://
+    - Rejects data:, javascript:, blob:, empty, and obviously invalid values
+    - Returns None if not a usable https URL.
+    """
+    if not raw or not isinstance(raw, str):
+        return None
+    url = raw.strip()
+    if not url:
+        return None
+    # Decode a few common entities without pulling in html module overhead.
+    url = url.replace("&amp;", "&").replace("&#34;", '"').replace("&#39;", "'")
+    lowered = url.lower()
+    if (
+        lowered.startswith("data:")
+        or lowered.startswith("javascript:")
+        or lowered.startswith("blob:")
+    ):
+        return None
+    # protocol-relative
+    if url.startswith("//"):
+        url = "https:" + url
+    # upgrade http -> https (DB CHECK requires https, and UX wants it to render)
+    if url.lower().startswith("http://"):
+        url = "https://" + url[7:]
+    # Must be https now
+    if not url.lower().startswith("https://"):
+        return None
+    if len(url) > 2000:
+        return None
+    # Basic sanity: must have host with a dot
+    try:
+        parsed = urllib.parse.urlparse(url)
+        if not parsed.hostname or "." not in parsed.hostname:
+            return None
+    except Exception:
+        return None
+    return url
+
+
 def first_img(*html_blobs):
+    # Try multiple attributes that RSS descriptions use for lazy loading.
+    # Order matters: src first, then lazy variants, then srcset.
+    patterns = [
+        r"<img\b[^>]*\bsrc\s*=\s*(['\"])(.*?)\1",
+        r"<img\b[^>]*\bdata-src\s*=\s*(['\"])(.*?)\1",
+        r"<img\b[^>]*\bdata-lazy-src\s*=\s*(['\"])(.*?)\1",
+        r"<img\b[^>]*\bdata-original\s*=\s*(['\"])(.*?)\1",
+        r"<img\b[^>]*\bdata-original-src\s*=\s*(['\"])(.*?)\1",
+        r"<img\b[^>]*\bsrcset\s*=\s*(['\"])(.*?)\1",
+        r"<media:content[^>]*\burl\s*=\s*(['\"])(.*?)\1",
+        r"<media:thumbnail[^>]*\burl\s*=\s*(['\"])(.*?)\1",
+        r'<enclosure[^>]*\burl\s*=\s*(["\'])(.*?)\1',
+    ]
     for blob_text in html_blobs:
-        if blob_text:
-            match = re.search(r'<img[^>]+src="([^"]+)"', blob_text)
-            if match:
-                return match.group(1)
+        if not blob_text:
+            continue
+        for pat in patterns:
+            for match in re.finditer(pat, blob_text, flags=re.IGNORECASE):
+                candidate = match.group(2).strip()
+                # srcset can contain multiple URLs: "url 1x, url2 2x" -> take first
+                if "srcset" in pat.lower():
+                    candidate = candidate.split(",")[0].strip().split(" ")[0].strip()
+                normalized = normalize_image_url(candidate)
+                if normalized:
+                    return normalized
     return None
 
 
 def text(element, path):
     node = element.find(path, NS)
     return node.text.strip() if node is not None and node.text else None
+
+
+def _extract_item_media_urls(item_el) -> list[str]:
+    """Pull image URLs from RSS item-level tags: enclosure, media:content/thumbnail."""
+    urls: list[str] = []
+    # enclosure
+    for enc in item_el.findall("enclosure"):
+        u = enc.get("url")
+        if u:
+            urls.append(u)
+    # media:content and media:thumbnail may be namespaced; try both namespaced and plain
+    for el in item_el.findall(".//{*}content"):
+        u = el.get("url")
+        if u:
+            urls.append(u)
+    for el in item_el.findall(".//{*}thumbnail"):
+        u = el.get("url")
+        if u:
+            urls.append(u)
+    # Also brute-force via regex on the raw element string for any remaining namespaced URLs
+    try:
+        raw = ET.tostring(item_el, encoding="unicode")
+        for m in re.finditer(
+            r"<(?:media:content|media:thumbnail|enclosure)[^>]*\burl\s*=\s*(['\"])(.*?)\1",
+            raw,
+            flags=re.IGNORECASE,
+        ):
+            urls.append(m.group(2))
+    except Exception:
+        pass
+    return urls
 
 
 def envelope(
@@ -121,7 +215,21 @@ def envelope(
     summary,
     content,
     fetched_at,
+    extra_image_urls: list[str] | None = None,
 ):
+    # Combine html blobs + any extra candidates from enclosure/media
+    candidates = list(extra_image_urls or [])
+    # first_img already normalizes; but we want html first, then extra candidates as fallback
+    html_image = first_img(content, summary)
+    if html_image:
+        primary = html_image
+    else:
+        primary = None
+        for raw_url in candidates:
+            normalized = normalize_image_url(raw_url)
+            if normalized:
+                primary = normalized
+                break
     return {
         "source": source,
         "source_type": "rss",
@@ -134,32 +242,35 @@ def envelope(
         "categories": categories,
         "summary_html": summary,
         "content_html": content,
-        "image_url": first_img(content, summary),
+        "image_url": primary,
     }
 
 
 def parse_rss(source, xml_bytes, fetched_at):
     root = ET.fromstring(xml_bytes)
     items = root.findall(".//item")
-    return [
-        envelope(
-            source,
-            external_id=text(item, "guid") or text(item, "link"),
-            url=text(item, "link"),
-            title=text(item, "title"),
-            published_at=text(item, "pubDate"),
-            author=text(item, "dc:creator"),
-            categories=[
-                category.text.strip()
-                for category in item.findall("category")
-                if category.text
-            ],
-            summary=text(item, "description"),
-            content=text(item, "content:encoded"),
-            fetched_at=fetched_at,
+    out = []
+    for item in items:
+        out.append(
+            envelope(
+                source,
+                external_id=text(item, "guid") or text(item, "link"),
+                url=text(item, "link"),
+                title=text(item, "title"),
+                published_at=text(item, "pubDate"),
+                author=text(item, "dc:creator"),
+                categories=[
+                    category.text.strip()
+                    for category in item.findall("category")
+                    if category.text
+                ],
+                summary=text(item, "description"),
+                content=text(item, "content:encoded"),
+                fetched_at=fetched_at,
+                extra_image_urls=_extract_item_media_urls(item),
+            )
         )
-        for item in items
-    ]
+    return out
 
 
 def parse_atom(source, xml_bytes, fetched_at):
@@ -181,6 +292,17 @@ def parse_atom(source, xml_bytes, fetched_at):
             category.get("label") or category.get("term")
             for category in entry.findall("atom:category", NS)
         ]
+        # Atom entries may also carry media:content / enclosure
+        media_urls: list[str] = []
+        try:
+            for lb in entry.findall("atom:link", NS):
+                if lb.get("rel") == "enclosure":
+                    href = lb.get("href")
+                    if href:
+                        media_urls.append(href)
+        except Exception:
+            pass
+        media_urls.extend(_extract_item_media_urls(entry))
         output.append(
             envelope(
                 source,
@@ -194,6 +316,7 @@ def parse_atom(source, xml_bytes, fetched_at):
                 summary=summary_el.text if summary_el is not None else None,
                 content=content_el.text if content_el is not None else None,
                 fetched_at=fetched_at,
+                extra_image_urls=media_urls,
             )
         )
     return output

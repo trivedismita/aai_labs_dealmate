@@ -109,23 +109,69 @@ jobs:
         run: |
           set -euo pipefail
           SERVICE_ARN=$(aws apprunner list-services --query "ServiceSummaryList[?ServiceName=='dealmate-api'].ServiceArn" --output text --region "$AWS_REGION")
-          if [ -n "$SERVICE_ARN" ] && [ "$SERVICE_ARN" != "None" ]; then
-            echo "Updating backend service $SERVICE_ARN to $BACKEND_TAG"
-            aws apprunner update-service --service-arn "$SERVICE_ARN" --source-configuration "ImageRepository={ImageIdentifier=$ECR_REGISTRY/dealmate-backend:$BACKEND_TAG,ImageRepositoryType=ECR,ImageConfiguration={Port=8000}},AutoDeploymentsEnabled=true" --region "$AWS_REGION"
-          else
-            echo "Backend service not found (maybe ECS path?), skipping explicit update - AutoDeploymentsEnabled should handle latest tag"
+          if [ -z "$SERVICE_ARN" ] || [ "$SERVICE_ARN" = "None" ]; then
+            echo "::error::App Runner service dealmate-api not found in $AWS_REGION"
+            exit 1
           fi
+          echo "Updating backend service $SERVICE_ARN to $BACKEND_TAG"
+          # update-service REPLACES SourceConfiguration wholesale, so read the live
+          # config and swap only the image tag. Passing a hand-built ImageRepository
+          # would drop the runtime env vars, the Secrets Manager refs (DATABASE_URL,
+          # CSRF_SECRET) and the AccessRoleArn the private ECR pull depends on.
+          aws apprunner describe-service --service-arn "$SERVICE_ARN" --region "$AWS_REGION" \
+            --query "Service.SourceConfiguration" --output json > /tmp/backend-src.json
+          jq --arg img "$ECR_REGISTRY/dealmate-backend:$BACKEND_TAG" \
+            '.ImageRepository.ImageIdentifier = $img' /tmp/backend-src.json > /tmp/backend-src.new.json
+          OP_ID=$(aws apprunner update-service --service-arn "$SERVICE_ARN" \
+            --source-configuration "file:///tmp/backend-src.new.json" \
+            --region "$AWS_REGION" --query "OperationId" --output text)
+          echo "BACKEND_SERVICE_ARN=$SERVICE_ARN" >> "$GITHUB_ENV"
+          echo "BACKEND_OP_ID=$OP_ID" >> "$GITHUB_ENV"
 
       - name: Update App Runner frontend service
         run: |
           set -euo pipefail
           SERVICE_ARN=$(aws apprunner list-services --query "ServiceSummaryList[?ServiceName=='dealmate-web'].ServiceArn" --output text --region "$AWS_REGION")
-          if [ -n "$SERVICE_ARN" ] && [ "$SERVICE_ARN" != "None" ]; then
-            echo "Updating frontend service $SERVICE_ARN to $FRONTEND_TAG"
-            aws apprunner update-service --service-arn "$SERVICE_ARN" --source-configuration "ImageRepository={ImageIdentifier=$ECR_REGISTRY/dealmate-frontend:$FRONTEND_TAG,ImageRepositoryType=ECR,ImageConfiguration={Port=3000}},AutoDeploymentsEnabled=true" --region "$AWS_REGION"
-          else
-            echo "Frontend service not found, skipping"
+          if [ -z "$SERVICE_ARN" ] || [ "$SERVICE_ARN" = "None" ]; then
+            echo "::error::App Runner service dealmate-web not found in $AWS_REGION"
+            exit 1
           fi
+          echo "Updating frontend service $SERVICE_ARN to $FRONTEND_TAG"
+          # Same wholesale-replacement caveat as the backend step above: dealmate-web
+          # carries no env vars today, but it does carry the ECR AccessRoleArn.
+          aws apprunner describe-service --service-arn "$SERVICE_ARN" --region "$AWS_REGION" \
+            --query "Service.SourceConfiguration" --output json > /tmp/frontend-src.json
+          jq --arg img "$ECR_REGISTRY/dealmate-frontend:$FRONTEND_TAG" \
+            '.ImageRepository.ImageIdentifier = $img' /tmp/frontend-src.json > /tmp/frontend-src.new.json
+          OP_ID=$(aws apprunner update-service --service-arn "$SERVICE_ARN" \
+            --source-configuration "file:///tmp/frontend-src.new.json" \
+            --region "$AWS_REGION" --query "OperationId" --output text)
+          echo "FRONTEND_SERVICE_ARN=$SERVICE_ARN" >> "$GITHUB_ENV"
+          echo "FRONTEND_OP_ID=$OP_ID" >> "$GITHUB_ENV"
+
+      - name: Wait for App Runner deployments
+        run: |
+          set -euo pipefail
+          # Without this the job goes green as soon as the API call is accepted, so a
+          # failed rollout looks like a successful deploy.
+          wait_for_op() {
+            name=$1; arn=$2; op=$3
+            echo "Waiting for $name operation $op"
+            for _ in $(seq 1 80); do
+              status=$(aws apprunner list-operations --service-arn "$arn" --region "$AWS_REGION" \
+                --query "OperationSummaryList[?Id=='$op'].Status" --output text)
+              case "$status" in
+                SUCCEEDED) echo "$name deploy SUCCEEDED"; return 0 ;;
+                # "" covers the brief window before a new operation is listable.
+                ""|PENDING|IN_PROGRESS) sleep 15 ;;
+                *) echo "::error::$name deploy ended in status $status"; return 1 ;;
+              esac
+            done
+            echo "::error::$name deploy did not finish within 20 minutes"
+            return 1
+          }
+          wait_for_op dealmate-api "$BACKEND_SERVICE_ARN" "$BACKEND_OP_ID"
+          wait_for_op dealmate-web "$FRONTEND_SERVICE_ARN" "$FRONTEND_OP_ID"
 
       - name: Invalidate CloudFront cache
         run: |

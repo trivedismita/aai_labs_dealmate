@@ -158,7 +158,7 @@ def _normalize_feed_image_key(raw: str | None) -> str | None:
         url = "https:" + url
     if low.startswith("http://"):
         url = "https://" + url[7:]
-    # Basic host check — techbargains images are kept as-is per spec, not blocked
+    # Basic host check
     try:
         import urllib.parse
 
@@ -167,28 +167,67 @@ def _normalize_feed_image_key(raw: str | None) -> str | None:
             return None
     except Exception:
         return None
+
+    # Upgrade low-res thumbnails to high-res to avoid blurry UI
+    try:
+        if "hip2save.com" in url and "resize=" in url:
+            url = url.split("?")[0]
+        if "static.slickdealscdn.com" in url:
+            url = (
+                url.replace("/125x125/", "/600x600/")
+                .replace("/200x200/", "/600x600/")
+                .replace("/300x300/", "/600x600/")
+            )
+        if "techbargains.com" in url:
+            url = url.replace("size_125x125", "size_400x400").replace(
+                "size_200x200", "size_400x400"
+            )
+        if "images.unsplash.com" in url:
+            import re as _re
+
+            if "w=" in url:
+                url = _re.sub(r"w=\d+", "w=1200", url)
+            else:
+                url += "&w=1200" if "?" in url else "?w=1200"
+    except Exception:
+        pass
     return url
+
+
+def _fallback_image_for_category(category_slug: str | None) -> str:
+    mapping = {
+        "electronics": "https://images.unsplash.com/photo-1498049794561-7780e7231666?q=80&w=1200&auto=format&fit=crop",
+        "home": "https://images.unsplash.com/photo-1586023492125-27b2c045efd7?q=80&w=1200&auto=format&fit=crop",
+        "fashion": "https://images.unsplash.com/photo-1489987707025-afc232f7ea0f?q=80&w=1200&auto=format&fit=crop",
+        "beauty": "https://images.unsplash.com/photo-1596462502278-27bfdc403348?q=80&w=1200&auto=format&fit=crop",
+        "sports": "https://images.unsplash.com/photo-1461896836934-ffe607ba8211?q=80&w=1200&auto=format&fit=crop",
+        "toys": "https://images.unsplash.com/photo-1596461404969-9ae70f2830c1?q=80&w=1200&auto=format&fit=crop",
+    }
+    default = "https://images.unsplash.com/photo-1607082348824-0a96f2a4b9da?q=80&w=1200&auto=format&fit=crop"
+    if not category_slug:
+        return default
+    top = category_slug.split(".")[0]
+    return mapping.get(top, default)
 
 
 def image_url_for(deal: DealModel) -> str | None:
     """The wire `image_url`, derived from `image_key` (§3.5).
 
-    `image_source_url` is deliberately never used here: it is provenance, and
-    merchant CDNs block hotlinking, so rendering it would give broken images.
-    We now also normalize http:// and // to https:// so feeds that historically
-    emitted http do not lose their preview — the DB CHECK requires https anyway.
+    `image_source_url` is deliberately never used here: it is provenance.
+    We normalize http:// and // to https:// and upgrade low-res thumbnails
+    (hip2save ?resize, slickdeals 300→600, unsplash w=800→1200) to avoid blurry UI.
+    Techbargains images are kept (not blocked) per spec — frontend fallback handles 403.
+    If no key, return category fallback so feed never shows initials-only.
     """
     raw_key = getattr(deal, "image_key", None)
+    category = getattr(deal, "category_slug", None)
     if not raw_key:
-        return None
+        return _fallback_image_for_category(category)
     key = _normalize_feed_image_key(raw_key)
     if not key:
-        return None
+        return _fallback_image_for_category(category)
     if key.startswith("https://"):
         return key
-    # Object-store key: fall back to CDN base (fixture path). Will 404 locally,
-    # but DealCard's onError fallback shows initials rather than a broken img.
-    # Seed data stores full https URLs so this path is rarely hit in dev.
     return f"{IMAGE_CDN_BASE}/{key.lstrip('/')}"
 
 

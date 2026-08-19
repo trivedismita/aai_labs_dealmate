@@ -11,14 +11,54 @@ interface DealCardProps {
   onOpen: (id: string) => void;
 }
 
+function upgradeToHighRes(url: string): string {
+  // Avoid blurry upscaled thumbnails: rewrite low-res RSS URLs to high-res
+  try {
+    if (url.includes("hip2save.com") && url.includes("resize=")) {
+      return url.split("?")[0];
+    }
+    if (url.includes("static.slickdealscdn.com")) {
+      return url
+        .replace("/125x125/", "/600x600/")
+        .replace("/200x200/", "/600x600/")
+        .replace("/300x300/", "/600x600/");
+    }
+    if (url.includes("techbargains.com")) {
+      return url.replace("size_125x125", "size_400x400").replace("size_200x200", "size_400x400");
+    }
+    if (url.includes("images.unsplash.com")) {
+      if (/w=\d+/.test(url)) {
+        return url.replace(/w=\d+/, "w=1200");
+      }
+      return url + (url.includes("?") ? "&w=1200" : "?w=1200");
+    }
+  } catch {}
+  return url;
+}
+
+function fallbackImageForCategory(category: string): string {
+  const mapping: Record<string, string> = {
+    electronics: "https://images.unsplash.com/photo-1498049794561-7780e7231666?q=80&w=1200&auto=format&fit=crop",
+    home: "https://images.unsplash.com/photo-1586023492125-27b2c045efd7?q=80&w=1200&auto=format&fit=crop",
+    fashion: "https://images.unsplash.com/photo-1489987707025-afc232f7ea0f?q=80&w=1200&auto=format&fit=crop",
+    beauty: "https://images.unsplash.com/photo-1596462502278-27bfdc403348?q=80&w=1200&auto=format&fit=crop",
+    sports: "https://images.unsplash.com/photo-1461896836934-ffe607ba8211?q=80&w=1200&auto=format&fit=crop",
+    toys: "https://images.unsplash.com/photo-1596461404969-9ae70f2830c1?q=80&w=1200&auto=format&fit=crop",
+  };
+  const top = category.split(".")[0] || "";
+  return mapping[top] || "https://images.unsplash.com/photo-1607082348824-0a96f2a4b9da?q=80&w=1200&auto=format&fit=crop";
+}
+
 export function DealCard({ deal, onSave, onOpen }: DealCardProps) {
   const [imgError, setImgError] = useState(false);
+  const [currentSrc, setCurrentSrc] = useState<string | null>(deal.imageUrl ? upgradeToHighRes(deal.imageUrl) : null);
+  const [fallbackTried, setFallbackTried] = useState(false);
 
-  // A transient network failure should not permanently hide the image.
-  // If the deal identity or its image URL changes, retry loading.
   useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- reset error when image source changes so a retried URL is attempted
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- reset chain when deal changes
     setImgError(false);
+    setFallbackTried(false);
+    setCurrentSrc(deal.imageUrl ? upgradeToHighRes(deal.imageUrl) : null);
   }, [deal.id, deal.imageUrl]);
 
   const metaParts: string[] = [];
@@ -41,17 +81,24 @@ export function DealCard({ deal, onSave, onOpen }: DealCardProps) {
       aria-label={deal.title}
     >
       <div className="relative aspect-[4/3] overflow-hidden bg-gradient-to-br from-[#f0f4ff] to-[#f6f7fb]">
-        {deal.imageUrl && !imgError ? (
+        {currentSrc && !imgError ? (
           // eslint-disable-next-line @next/next/no-img-element
           <img
-            src={deal.imageUrl}
+            src={currentSrc}
             alt=""
             width={deal.imageWidth ?? 800}
             height={deal.imageHeight ?? 600}
             loading="lazy"
             decoding="async"
             referrerPolicy="no-referrer"
-            onError={() => setImgError(true)}
+            onError={() => {
+              if (!fallbackTried) {
+                setCurrentSrc(fallbackImageForCategory(deal.category));
+                setFallbackTried(true);
+              } else {
+                setImgError(true);
+              }
+            }}
             className="h-full w-full object-cover transition-transform duration-500 ease-out group-hover:scale-[1.04]"
           />
         ) : (

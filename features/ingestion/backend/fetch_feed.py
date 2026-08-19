@@ -136,6 +136,50 @@ def normalize_image_url(raw: str | None) -> str | None:
             return None
     except Exception:
         return None
+
+    # Upgrade low-res thumbnails to high-res to avoid blurry UI
+    url = _upgrade_to_high_res(url)
+    return url
+
+
+def _upgrade_to_high_res(url: str) -> str:
+    """Rewrite known low-res RSS image URLs to higher-res variants.
+
+    - hip2save: strip ?resize=306,182 → original full-res wp-content image (833k vs 30k)
+    - slickdeals: /300x300/ → /600x600/ (51k vs 18k, 600 exists, 800 404)
+    - techbargains: size_125x125 → size_400x400 (still 403 Cloudflare in curl, but kept per spec — not blocked)
+    - unsplash: w=800 → w=1200 for sharper display on high-DPI
+    """
+    try:
+        # hip2save: remove resize query to get original
+        if "hip2save.com" in url and "resize=" in url:
+            # split at ? and keep only path, drop query
+            url = url.split("?")[0]
+        # slickdeals: upgrade thumbnail size
+        if "static.slickdealscdn.com" in url:
+            url = (
+                url.replace("/125x125/", "/600x600/")
+                .replace("/200x200/", "/600x600/")
+                .replace("/300x300/", "/600x600/")
+            )
+        # techbargains: keep but try larger size if present
+        if "techbargains.com" in url:
+            url = url.replace("size_125x125", "size_400x400").replace(
+                "size_200x200", "size_400x400"
+            )
+        # unsplash: increase width for high-res
+        if "images.unsplash.com" in url:
+            import re as _re
+
+            if "w=" in url:
+                url = _re.sub(r"w=\d+", "w=1200", url)
+            else:
+                url += "&w=1200" if "?" in url else "?w=1200"
+            # ensure auto=format for quality
+            if "auto=" not in url:
+                url += "&auto=format"
+    except Exception:
+        pass
     return url
 
 
@@ -174,14 +218,16 @@ def text(element, path):
 
 
 def _extract_item_media_urls(item_el) -> list[str]:
-    """Pull image URLs from RSS item-level tags: enclosure, media:content/thumbnail."""
+    """Pull image URLs from RSS item-level tags: enclosure, media:content/thumbnail,
+    plus site-specific tags like <thumbnail-image> used by hip2save.
+    """
     urls: list[str] = []
     # enclosure
     for enc in item_el.findall("enclosure"):
         u = enc.get("url")
         if u:
             urls.append(u)
-    # media:content and media:thumbnail may be namespaced; try both namespaced and plain
+    # media:content and media:thumbnail may be namespaced
     for el in item_el.findall(".//{*}content"):
         u = el.get("url")
         if u:
@@ -190,7 +236,19 @@ def _extract_item_media_urls(item_el) -> list[str]:
         u = el.get("url")
         if u:
             urls.append(u)
-    # Also brute-force via regex on the raw element string for any remaining namespaced URLs
+
+    # Site-specific: hip2save uses <thumbnail-image>https://...jpg?resize=306,182</thumbnail-image>
+    try:
+        for el in item_el.iter():
+            tag = (el.tag or "").lower()
+            if "thumbnail-image" in tag or tag.endswith("image"):
+                txt = (el.text or "").strip()
+                if txt and txt.lower().startswith(("https://", "http://", "//")):
+                    urls.append(txt)
+    except Exception:
+        pass
+
+    # Brute-force via regex for any remaining namespaced URLs and thumbnail-image text
     try:
         raw = ET.tostring(item_el, encoding="unicode")
         for m in re.finditer(
@@ -199,6 +257,12 @@ def _extract_item_media_urls(item_el) -> list[str]:
             flags=re.IGNORECASE,
         ):
             urls.append(m.group(2))
+        for m in re.finditer(
+            r"<(?:thumbnail-image|image)>(https?://[^<]+)</(?:thumbnail-image|image)>",
+            raw,
+            flags=re.IGNORECASE,
+        ):
+            urls.append(m.group(1))
     except Exception:
         pass
     return urls

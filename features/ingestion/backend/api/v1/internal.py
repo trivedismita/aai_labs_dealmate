@@ -114,6 +114,29 @@ def _normalize_image_url(raw: str | None) -> str | None:
         return None
     if len(url) > 2000:
         return None
+    # Upgrade low-res thumbnails to high-res to avoid blurry UI
+    try:
+        if "hip2save.com" in url and "resize=" in url:
+            url = url.split("?")[0]
+        if "static.slickdealscdn.com" in url:
+            url = (
+                url.replace("/125x125/", "/600x600/")
+                .replace("/200x200/", "/600x600/")
+                .replace("/300x300/", "/600x600/")
+            )
+        if "techbargains.com" in url:
+            url = url.replace("size_125x125", "size_400x400").replace(
+                "size_200x200", "size_400x400"
+            )
+        if "images.unsplash.com" in url:
+            import re as _re
+
+            if "w=" in url:
+                url = _re.sub(r"w=\d+", "w=1200", url)
+            else:
+                url += "&w=1200" if "?" in url else "?w=1200"
+    except Exception:
+        pass
     return url
 
 
@@ -358,6 +381,27 @@ def _ingest_feed_body(
             if image_source_url and not image_key:
                 image_key = image_source_url
 
+            # Guarantee a preview image — if extraction failed (hip2save thumbnail-image before fix, etc.),
+            # use category-based Unsplash high-res fallback. External URLs are temporary (pending, not cached).
+            if not image_key:
+                _FALLBACK = {
+                    "electronics": "https://images.unsplash.com/photo-1498049794561-7780e7231666?q=80&w=1200&auto=format&fit=crop",
+                    "home": "https://images.unsplash.com/photo-1586023492125-27b2c045efd7?q=80&w=1200&auto=format&fit=crop",
+                    "fashion": "https://images.unsplash.com/photo-1489987707025-afc232f7ea0f?q=80&w=1200&auto=format&fit=crop",
+                    "beauty": "https://images.unsplash.com/photo-1596462502278-27bfdc403348?q=80&w=1200&auto=format&fit=crop",
+                    "sports": "https://images.unsplash.com/photo-1461896836934-ffe607ba8211?q=80&w=1200&auto=format&fit=crop",
+                    "toys": "https://images.unsplash.com/photo-1596461404969-9ae70f2830c1?q=80&w=1200&auto=format&fit=crop",
+                }
+                _DEFAULT = "https://images.unsplash.com/photo-1607082348824-0a96f2a4b9da?q=80&w=1200&auto=format&fit=crop"
+                top = (
+                    (canon.get("category") or "").split(".")[0]
+                    if isinstance(canon.get("category"), str)
+                    else ""
+                )
+                fb = _FALLBACK.get(top, _DEFAULT)
+                image_key = fb
+                image_source_url = fb
+
             deal_status = canon["status"]
             published_at = now if deal_status == "published" else None
 
@@ -486,8 +530,6 @@ def _ingest_feed_body(
         feed.last_modified = last_mod_resp
     db.commit()
     return result
-
-
 
 
 @router.post(

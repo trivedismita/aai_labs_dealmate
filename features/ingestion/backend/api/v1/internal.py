@@ -30,7 +30,7 @@ from sqlalchemy.orm import Session
 from backend.app.core.errors import responses
 from backend.app.db.session import get_session
 from features.alerts.backend.matching import match_new_deal
-from features.deals.backend.taxonomy import CATEGORY_SLUGS
+from features.deals.backend.taxonomy import BRAND_SLUGS, CATEGORY_SLUGS
 from features.deals.backend.taxonomy import MERCHANT_IDS as TAXONOMY_MERCHANT_IDS
 from features.deals.backend.models import Deal
 from features.profile.backend.embedding import embed_deal
@@ -84,6 +84,36 @@ def _conditional_fetch(url: str, etag: str | None, last_modified: str | None):
         if e.code == 304:
             return 304, None, None, b""
         raise
+
+
+def _normalize_image_url(raw: str | None) -> str | None:
+    """Upgrade http and //-relative URLs to https, reject non-https, data:, etc.
+
+    Centralized here because poll_rss_feed is called from main.py's background
+    loop via asyncio.to_thread — it must not depend on fetch_feed importing
+    correctly in that path, so a tiny local copy is safer than a cross-module import cycle.
+    """
+    if not raw or not isinstance(raw, str):
+        return None
+    url = raw.strip().replace("&amp;", "&")
+    if not url:
+        return None
+    low = url.lower()
+    if (
+        low.startswith("data:")
+        or low.startswith("javascript:")
+        or low.startswith("blob:")
+    ):
+        return None
+    if url.startswith("//"):
+        url = "https:" + url
+    if low.startswith("http://"):
+        url = "https://" + url[7:]
+    if not url.lower().startswith("https://"):
+        return None
+    if len(url) > 2000:
+        return None
+    return url
 
 
 @router.post(
@@ -145,7 +175,13 @@ def poll_rss_feed(feed_id: str, db: Session = Depends(get_session)) -> RssPollRe
     is_atom = raw.lstrip().startswith(b"<feed")
     try:
         import xml.etree.ElementTree as ET
-        from features.ingestion.backend.fetch_feed import NS, text, envelope
+        from features.ingestion.backend.fetch_feed import (
+            NS,
+            text,
+            envelope,
+            _extract_item_media_urls,
+            first_img,
+        )
 
         root = ET.fromstring(raw)
         fetched_iso = now.isoformat().replace("+00:00", "Z")
@@ -163,6 +199,17 @@ def poll_rss_feed(feed_id: str, db: Session = Depends(get_session)) -> RssPollRe
                     None,
                 )
                 author_el = e.find("atom:author/atom:name", NS)
+                # Collect enclosure links (atom:link rel=enclosure) + media:content
+                extra_urls = []
+                try:
+                    for lb in e.findall("atom:link", NS):
+                        if lb.get("rel") == "enclosure":
+                            href = lb.get("href")
+                            if href:
+                                extra_urls.append(href)
+                except Exception:
+                    pass
+                extra_urls.extend(_extract_item_media_urls(e))
                 envs.append(
                     envelope(
                         feed_id,
@@ -179,6 +226,7 @@ def poll_rss_feed(feed_id: str, db: Session = Depends(get_session)) -> RssPollRe
                         summary=summary_el.text if summary_el is not None else None,
                         content=content_el.text if content_el is not None else None,
                         fetched_at=fetched_iso,
+                        extra_image_urls=extra_urls,
                     )
                 )
         else:
@@ -197,6 +245,7 @@ def poll_rss_feed(feed_id: str, db: Session = Depends(get_session)) -> RssPollRe
                         summary=text(it, "description"),
                         content=text(it, "content:encoded"),
                         fetched_at=fetched_iso,
+                        extra_image_urls=_extract_item_media_urls(it),
                     )
                 )
     except Exception as exc:
@@ -260,6 +309,25 @@ def poll_rss_feed(feed_id: str, db: Session = Depends(get_session)) -> RssPollRe
             except Exception:
                 price_curr = Decimal("0.00")
 
+            price_list_raw = canon["price"].get("list")
+            try:
+                price_list = (
+                    Decimal(str(price_list_raw)) if price_list_raw is not None else None
+                )
+            except Exception:
+                price_list = None
+
+            # Normalize image URLs: upgrade http:// and // to https:// instead of dropping them.
+            # Dropping http images was the reported "some previews not showing" bug — many feeds emit http.
+            image_key = _normalize_image_url(canon.get("image_url"))
+            image_source_url = _normalize_image_url(canon.get("image_source_url"))
+            # If one flavor survived normalization and the other didn't, keep them in sync so
+            # image_source_url remains provenance but still https-valid for the DB CHECK.
+            if image_key and not image_source_url:
+                image_source_url = image_key
+            if image_source_url and not image_key:
+                image_key = image_source_url
+
             deal_status = canon["status"]
             published_at = now if deal_status == "published" else None
 
@@ -309,12 +377,25 @@ def poll_rss_feed(feed_id: str, db: Session = Depends(get_session)) -> RssPollRe
                 product_key=product_key[:200],
                 canonical_url=canonical_url,
                 title=canon["title"][:300],
+                description=canon.get("description"),
+                brand_slug=(
+                    canon.get("brand") if canon.get("brand") in BRAND_SLUGS else None
+                ),
+                image_key=image_key,
+                image_source_url=image_source_url,
+                # External URLs are a temporary fallback until real object-store caching exists.
+                # Mark pending, not cached, to be honest about not having downloaded.
+                image_status="pending" if image_key else "none",
+                image_width=canon.get("image_width") if image_key else None,
+                image_height=canon.get("image_height") if image_key else None,
                 status=deal_status,
                 source_type="rss",
                 source_feed_id=feed_id,
                 source_guid=guid[:500],
                 category_slug=category_slug,
+                attributes=list(canon.get("attributes") or []),
                 price_current=price_curr,
+                price_list=price_list,
                 merchant_id=merchant_id,
                 published_at=published_at,
                 overall_confidence=canon.get("extraction", {}).get(

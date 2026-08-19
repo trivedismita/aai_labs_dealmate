@@ -215,6 +215,30 @@ def _category_from_envelope(env: dict[str, Any], hints: list[str]) -> str:
     return "electronics"
 
 
+def _normalize_image_url(raw: str | None) -> str | None:
+    if not raw or not isinstance(raw, str):
+        return None
+    url = raw.strip().replace("&amp;", "&")
+    if not url:
+        return None
+    low = url.lower()
+    if (
+        low.startswith("data:")
+        or low.startswith("javascript:")
+        or low.startswith("blob:")
+    ):
+        return None
+    if url.startswith("//"):
+        url = "https:" + url
+    if low.startswith("http://"):
+        url = "https://" + url[7:]
+    if not url.lower().startswith("https://"):
+        return None
+    if len(url) > 2000:
+        return None
+    return url
+
+
 def _strip_utm(url: str) -> str:
     """Drop utm_* params, keep rest. 1P hardened: handle encoded, max length 2000."""
     if not url:
@@ -426,8 +450,8 @@ def normalize_envelope(
         "description": (summary or "")[:2000] or None,
         "brand": None,
         "model": None,
-        "image_url": env.get("image_url"),
-        "image_source_url": env.get("image_url"),
+        "image_url": _normalize_image_url(env.get("image_url")),
+        "image_source_url": _normalize_image_url(env.get("image_url")),
         "image_width": 300,
         "image_height": 300,
         "category": category,

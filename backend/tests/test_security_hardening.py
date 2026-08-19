@@ -50,6 +50,17 @@ def test_fetch_response_too_large_guard_exists():
     assert MAX_RESPONSE_BYTES == 2 * 1024 * 1024
 
 
+def test_first_img_accepts_both_quote_styles_and_attribute_case():
+    from features.ingestion.backend.fetch_feed import first_img
+
+    assert first_img('<img src="https://example.com/double.jpg">') == (
+        "https://example.com/double.jpg"
+    )
+    assert first_img("<IMG ALT='deal' SRC = 'https://example.com/single.jpg'>") == (
+        "https://example.com/single.jpg"
+    )
+
+
 def test_docker_compose_binds_db_to_localhost():
     """2ec6d06 docker-compose.yml exposed 5432:5432 to 0.0.0.0 - broader than expected. Patch binds to 127.0.0.1."""
     import pathlib

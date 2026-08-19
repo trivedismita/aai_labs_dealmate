@@ -1,6 +1,6 @@
 "use client";
 
-import { Fragment, useState } from "react";
+import { Fragment, useEffect, useState } from "react";
 import { Heart } from "lucide-react";
 import type { DealUI } from "../_lib/types";
 import { displayPrice } from "../_lib/mappers";
@@ -13,6 +13,13 @@ interface DealCardProps {
 
 export function DealCard({ deal, onSave, onOpen }: DealCardProps) {
   const [imgError, setImgError] = useState(false);
+
+  // A transient network failure should not permanently hide the image.
+  // If the deal identity or its image URL changes, retry loading.
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- reset error when image source changes so a retried URL is attempted
+    setImgError(false);
+  }, [deal.id, deal.imageUrl]);
 
   const metaParts: string[] = [];
   if (deal.savesCount > 0) metaParts.push(`${deal.savesCount} saves`);
@@ -42,6 +49,8 @@ export function DealCard({ deal, onSave, onOpen }: DealCardProps) {
             width={deal.imageWidth ?? 800}
             height={deal.imageHeight ?? 600}
             loading="lazy"
+            decoding="async"
+            referrerPolicy="no-referrer"
             onError={() => setImgError(true)}
             className="h-full w-full object-cover transition-transform duration-500 ease-out group-hover:scale-[1.04]"
           />

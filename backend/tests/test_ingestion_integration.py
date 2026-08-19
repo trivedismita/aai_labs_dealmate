@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import os
 import uuid
+from decimal import Decimal
 
 import pytest
 import sqlalchemy as sa
@@ -37,7 +38,8 @@ import_all_models()
 DATABASE_URL = os.getenv("DEALMATE_TEST_DATABASE_URL")
 
 pytestmark = pytest.mark.skipif(
-    not DATABASE_URL, reason="set DEALMATE_TEST_DATABASE_URL to run live ingestion tests"
+    not DATABASE_URL,
+    reason="set DEALMATE_TEST_DATABASE_URL to run live ingestion tests",
 )
 
 
@@ -79,7 +81,9 @@ def db(engine):
                 )
             )
             session.execute(sa.delete(Deal).where(Deal.source_feed_id == feed_id))
-            session.execute(sa.delete(RssSeenGuid).where(RssSeenGuid.feed_id == feed_id))
+            session.execute(
+                sa.delete(RssSeenGuid).where(RssSeenGuid.feed_id == feed_id)
+            )
             session.execute(sa.delete(RssFeed).where(RssFeed.feed_id == feed_id))
         for user_id in created["users"]:
             session.execute(sa.delete(Alert).where(Alert.user_id == user_id))
@@ -105,7 +109,9 @@ def make_feed(session, created) -> str:
 
 def poll(monkeypatch, session, feed_id: str, body: bytes):
     monkeypatch.setattr(
-        ingestion, "_conditional_fetch", lambda url, etag, last_modified: (200, None, None, body)
+        ingestion,
+        "_conditional_fetch",
+        lambda url, etag, last_modified: (200, None, None, body),
     )
     return ingestion.poll_rss_feed(feed_id, db=session)
 
@@ -131,14 +137,20 @@ def test_ingested_deals_are_embedded(db, monkeypatch):
         feed_id,
         rss_body(
             ("g1", "LG C4 65 inch OLED evo 4K Smart TV", "https://amazon.com/dp/lg-c4"),
-            ("g2", "Sony WH-1000XM5 Wireless Headphones", "https://amazon.com/dp/sony-xm5"),
+            (
+                "g2",
+                "Sony WH-1000XM5 Wireless Headphones",
+                "https://amazon.com/dp/sony-xm5",
+            ),
         ),
     )
 
     deals = ingested(session, feed_id)
     assert result.enqueued == len(deals) == 2
     for deal in deals:
-        assert deal.embedding is not None, f"{deal.title} was ingested without an embedding"
+        assert deal.embedding is not None, (
+            f"{deal.title} was ingested without an embedding"
+        )
         assert any(abs(x) > 0 for x in deal.embedding), "embedding is all zeros"
 
 
@@ -158,7 +170,9 @@ def test_two_ingested_deals_get_distinguishable_embeddings(db, monkeypatch):
     )
 
     a, b = (list(d.embedding) for d in ingested(session, feed_id))
-    assert sum(x * y for x, y in zip(a, b)) < 0.9, "unrelated deals embedded identically"
+    assert sum(x * y for x, y in zip(a, b)) < 0.9, (
+        "unrelated deals embedded identically"
+    )
 
 
 def test_a_valid_category_survives_the_fk_guard(db, monkeypatch):
@@ -174,13 +188,83 @@ def test_a_valid_category_survives_the_fk_guard(db, monkeypatch):
         monkeypatch,
         session,
         feed_id,
-        rss_body(("g1", "LG C4 65 inch OLED TV $1296.99", "https://www.amazon.com/dp/lgc4")),
+        rss_body(
+            ("g1", "LG C4 65 inch OLED TV $1296.99", "https://www.amazon.com/dp/lgc4")
+        ),
     )
 
     deals = ingested(session, feed_id)
     assert [d.category_slug for d in deals] == ["electronics.tv"], (
         "a category the taxonomy does seed was replaced by the fallback"
     )
+
+
+def test_ingested_deal_persists_normalized_card_metadata(db, monkeypatch):
+    session, created = db
+    feed_id = make_feed(session, created)
+    image_url = "https://static.slickdealscdn.com/attachment/deal.jpg"
+    body = (
+        '<?xml version="1.0"?><rss version="2.0"><channel><title>Test feed</title>'
+        "<item><guid>g1</guid>"
+        "<title>LG C4 65 inch 4K OLED TV $129.99</title>"
+        "<link>https://www.amazon.com/dp/lg-c4-card</link>"
+        f"<description><![CDATA[<IMG ALT='deal' SRC='{image_url}'> Was $199.99]]></description>"
+        "<pubDate>Mon, 18 Aug 2026 10:00:00 GMT</pubDate></item>"
+        "</channel></rss>"
+    ).encode()
+
+    real_normalize = ingestion.normalize_envelope
+
+    def normalize_with_brand(env):
+        canon = real_normalize(env)
+        canon["brand"] = "lg"
+        return canon
+
+    monkeypatch.setattr(ingestion, "normalize_envelope", normalize_with_brand)
+    result = poll(monkeypatch, session, feed_id, body)
+
+    assert result.enqueued == 1
+    deal = ingested(session, feed_id)[0]
+    assert deal.image_key == image_url
+    assert deal.image_source_url == image_url
+    # External URL is a temporary fallback, not a real object-store cached key
+    assert deal.image_status == "pending"
+    assert (deal.image_width, deal.image_height) == (300, 300)
+    assert deal.description and "Was $199.99" in deal.description
+    assert deal.brand_slug == "lg"
+    assert {"oled", "4k", "65"} <= set(deal.attributes)
+    assert deal.price_list == Decimal("199.99")
+
+
+def test_ingested_deal_upgrades_http_image_to_https(db, monkeypatch):
+    """HTTP and //-relative image URLs are upgraded to https instead of being dropped.
+
+    The previous behavior rejected http images entirely (image_key=None), which
+    caused many RSS deals to lose their preview picture — the reported bug.
+    Upgrading preserves the preview while still satisfying the DB CHECK that
+    requires https.
+    """
+    session, created = db
+    feed_id = make_feed(session, created)
+    body = (
+        '<?xml version="1.0"?><rss version="2.0"><channel><title>Test feed</title>'
+        "<item><guid>g1</guid>"
+        "<title>Sony Wireless Headphones $129.99</title>"
+        "<link>https://www.amazon.com/dp/sony-http-image</link>"
+        "<description><![CDATA[<img src='http://example.com/deal.jpg'>]]></description>"
+        "<pubDate>Mon, 18 Aug 2026 10:00:00 GMT</pubDate></item>"
+        "</channel></rss>"
+    ).encode()
+
+    result = poll(monkeypatch, session, feed_id, body)
+
+    assert result.enqueued == 1
+    deal = ingested(session, feed_id)[0]
+    assert deal.image_key == "https://example.com/deal.jpg"
+    assert deal.image_source_url == "https://example.com/deal.jpg"
+    assert deal.image_status == "pending"
+    assert deal.image_width == 300
+    assert deal.image_height == 300
 
 
 def test_an_unseeded_category_degrades_to_its_parent(db, monkeypatch):
@@ -194,7 +278,13 @@ def test_an_unseeded_category_degrades_to_its_parent(db, monkeypatch):
         monkeypatch,
         session,
         feed_id,
-        rss_body(("g1", "Nintendo Switch OLED Bundle $299", "https://www.amazon.com/dp/switch")),
+        rss_body(
+            (
+                "g1",
+                "Nintendo Switch OLED Bundle $299",
+                "https://www.amazon.com/dp/switch",
+            )
+        ),
     )
 
     deals = ingested(session, feed_id)
@@ -233,7 +323,11 @@ def test_an_ingested_deal_fires_a_matching_alert(db, monkeypatch):
         session,
         feed_id,
         rss_body(
-            ("g1", "LG C4 65 inch OLED evo 4K TV $1296.99", "https://www.amazon.com/dp/lg-c4")
+            (
+                "g1",
+                "LG C4 65 inch OLED evo 4K TV $1296.99",
+                "https://www.amazon.com/dp/lg-c4",
+            )
         ),
     )
 
@@ -263,7 +357,11 @@ def test_the_merchant_is_taken_from_the_link_host(db, monkeypatch):
         feed_id,
         rss_body(
             ("g1", "Sony WH-1000XM5 Headphones $248", "https://www.amazon.com/dp/xm5"),
-            ("g2", "LG C4 65 inch OLED TV $1296.99", "https://www.bestbuy.com/site/lg-c4"),
+            (
+                "g2",
+                "LG C4 65 inch OLED TV $1296.99",
+                "https://www.bestbuy.com/site/lg-c4",
+            ),
         ),
     )
 
@@ -295,7 +393,9 @@ def test_a_merchant_outside_the_allowlist_is_skipped_not_relabelled(db, monkeypa
     deals = ingested(session, feed_id)
     assert result.skipped_merchant == 1
     assert [d.merchant_id for d in deals] == ["amazon"]
-    assert not any("Nike" in d.title for d in deals), "Nike deal was stored under another merchant"
+    assert not any("Nike" in d.title for d in deals), (
+        "Nike deal was stored under another merchant"
+    )
 
 
 def test_polling_the_same_feed_twice_does_not_duplicate(db, monkeypatch):

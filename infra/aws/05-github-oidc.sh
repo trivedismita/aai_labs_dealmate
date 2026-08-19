@@ -105,20 +105,29 @@ for policy in $MANAGED_POLICIES; do
 done
 
 # --------------------------------------------------------------------------- #
-# What the migration step needs on top of the managed policies
+# What the deploy needs on top of the managed policies
 # --------------------------------------------------------------------------- #
-# The five managed policies cover building and shipping images, but not finding
-# the database, reading its secret's ARN, or handing the execution role to ECS.
-# Without these the deploy authenticates, builds, pushes — and then dies at
-# `db_exists` in 02-run-migrations.sh claiming the instance does not exist,
-# which is what an AccessDenied on rds:DescribeDBInstances looks like.
+# The five managed policies cover building and shipping images, and nothing
+# either end of the deploy actually needs. Two gaps, both found only by running
+# it:
+#
+# Migrations — finding the database, reading its secret's ARN, and handing the
+# execution role to ECS. Without them the deploy authenticates, builds, pushes,
+# then dies at `db_exists` in 02-run-migrations.sh claiming the instance does
+# not exist, which is what an AccessDenied on rds:DescribeDBInstances looks like.
+#
+# App Runner — passing dealmateApprunnerEcrAccessRole. AWSAppRunnerFullAccess
+# grants UpdateService but not the iam:PassRole that carrying an
+# AuthenticationConfiguration requires. The old workflow never hit this because
+# it omitted the access role entirely, which is the bug that would have broken
+# the ECR pull; preserving it correctly is what makes the grant necessary.
 #
 # Deliberately absent: iam:CreateRole, iam:AttachRolePolicy, iam:PutRolePolicy.
 # A pipeline that can attach policies to roles can grant itself anything.
 # 02-run-migrations.sh treats those as best-effort so CI proceeds without them.
 
-log "granting migration support permissions"
-aws iam put-role-policy --role-name "$ROLE_NAME" --policy-name dealmate-migrate-support \
+log "granting deploy support permissions"
+aws iam put-role-policy --role-name "$ROLE_NAME" --policy-name dealmate-deploy-support \
   --policy-document "{
   \"Version\": \"2012-10-17\",
   \"Statement\": [
@@ -139,6 +148,11 @@ aws iam put-role-policy --role-name "$ROLE_NAME" --policy-name dealmate-migrate-
      \"Action\": [\"iam:PassRole\"],
      \"Resource\": \"arn:aws:iam::${ACCOUNT}:role/dealmate-migrate-exec\",
      \"Condition\": {\"StringEquals\": {\"iam:PassedToService\": \"ecs-tasks.amazonaws.com\"}}},
+    {\"Sid\": \"PassEcrAccessRoleToAppRunner\",
+     \"Effect\": \"Allow\",
+     \"Action\": [\"iam:PassRole\"],
+     \"Resource\": \"arn:aws:iam::${ACCOUNT}:role/dealmateApprunnerEcrAccessRole\",
+     \"Condition\": {\"StringEquals\": {\"iam:PassedToService\": \"build.apprunner.amazonaws.com\"}}},
     {\"Sid\": \"MigrationTaskLogs\",
      \"Effect\": \"Allow\",
      \"Action\": [\"logs:PutRetentionPolicy\", \"logs:GetLogEvents\", \"logs:DescribeLogStreams\"],

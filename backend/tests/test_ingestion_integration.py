@@ -396,3 +396,16 @@ def test_submit_respects_the_enabled_flag(db, monkeypatch):
 
     assert result.polled is False
     assert ingested(session, feed_id) == []
+
+
+def test_submit_rejects_an_oversized_body(db):
+    """Parity with the fetch path, which caps at MAX_RESPONSE_BYTES. A
+    submitted body should not be able to do what a fetched one is stopped
+    from doing."""
+    from backend.app.core.security import MAX_RESPONSE_BYTES
+
+    session, created = db
+    feed_id = make_feed(session, created)
+    with pytest.raises(Exception) as exc:
+        ingestion.submit_rss_feed(feed_id, raw=b"x" * (MAX_RESPONSE_BYTES + 1), db=session)
+    assert "413" in str(exc.value) or "exceeds" in str(exc.value)

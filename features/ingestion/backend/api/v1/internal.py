@@ -440,6 +440,17 @@ def submit_rss_feed(
         return RssPollResult(polled=False, items_seen=0)
     if not raw:
         raise HTTPException(status_code=400, detail="empty body")
+    # Same ceiling the fetch path enforces. Token-gated, so this is not an open
+    # DoS, but a submitted body should not be able to do what a fetched one is
+    # explicitly stopped from doing — the largest real feed is ~800 KB, so 2 MB
+    # is generous rather than tight.
+    from backend.app.core.security import MAX_RESPONSE_BYTES
+
+    if len(raw) > MAX_RESPONSE_BYTES:
+        raise HTTPException(
+            status_code=413,
+            detail=f"body exceeds {MAX_RESPONSE_BYTES} bytes",
+        )
     return _ingest_feed_body(db, feed, raw, datetime.now(timezone.utc))
 
 

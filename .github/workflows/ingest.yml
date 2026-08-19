@@ -10,14 +10,20 @@ name: Ingest RSS feeds
 # cannot reach slickdeals.net, and its in-process poller fails every cycle
 # with "Network is unreachable".
 #
-# A GitHub runner has ordinary internet access and the API is public through
-# CloudFront, so the split costs nothing and needs no new AWS infrastructure.
-# `/internal/*` is token-gated; the token lives in the INTERNAL_API_TOKEN
-# secret.
+# A GitHub runner has ordinary internet access and the App Runner service URL
+# is publicly reachable, so the split costs nothing and needs no new AWS
+# infrastructure. `/internal/*` is token-gated; the token lives in the
+# INTERNAL_API_TOKEN secret.
 #
 # Requires two repository secrets:
-#   API_BASE            e.g. https://d2bwmbm0dvvreb.cloudfront.net
+#   API_BASE            the App Runner service URL, NOT the CloudFront domain —
+#                       e.g. https://mcmjyj9nky.us-west-2.awsapprunner.com
 #   INTERNAL_API_TOKEN  must match the value the service reads
+#
+# CloudFront only routes /v1/*, /health, /docs* and /openapi.json to the API;
+# everything else falls to the frontend origin, so /internal/* through the CDN
+# returns the Next.js 404 page. Going straight to App Runner also keeps the
+# internal surface off the public CDN path, which is where it belongs.
 
 on:
   schedule:

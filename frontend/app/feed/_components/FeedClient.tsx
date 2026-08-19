@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import type { DealUI, FeedTab, Personalization, SortBy, SimilarUser } from "../_lib/types";
 import { fetchFeedFromApi, fetchSavedDeals, recordEvents, fetchSimilarUsers, fetchCollabDeals } from "../_lib/api";
 import { timeGreeting, mapCanonicalToDealUI } from "../_lib/mappers";
@@ -45,6 +45,63 @@ export function FeedClient({
   const [similarUsers, setSimilarUsers] = useState<SimilarUser[] | null>(null);
   const [collabDealIds, setCollabDealIds] = useState<Set<string> | null>(null);
 
+  // Reusable feed refetch — used on mount, after taste profile changes, and on visibility restore
+  const refetchFeed = useCallback(async () => {
+    const apiFeed = await fetchFeedFromApi({});
+    if (apiFeed) {
+      const overrides = getSavedOverrides();
+      setDeals(
+        apiFeed.deals.map(mapCanonicalToDealUI).map((d) => ({
+          ...d,
+          isSaved: overrides[d.id] ?? d.isSaved,
+        })),
+      );
+      setCurrentPersonalization(apiFeed.personalization);
+      setCurrentNeedsOnboarding(apiFeed.needs_onboarding);
+      if (apiFeed.similar_users) setSimilarUsers(apiFeed.similar_users);
+      if (apiFeed.collab_deals) setCollabDealIds(new Set(apiFeed.collab_deals.map((c) => c.deal_id)));
+    }
+    // Also refresh collab separately so Following tab stays fresh even when feed collab empty
+    const sim = await fetchSimilarUsers(10);
+    if (sim) setSimilarUsers(sim);
+    const collab = await fetchCollabDeals(20);
+    if (collab) setCollabDealIds(new Set(collab.map((c) => c.deal_id)));
+  }, []);
+
+  // Keep client state in sync when SSR props change (e.g. after router.refresh() / navigation)
+  useEffect(() => {
+    const overrides = getSavedOverrides();
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- sync SSR DealUI props to client state after navigation/refresh
+    setDeals(initialDeals.map((d) => ({ ...d, isSaved: overrides[d.id] ?? d.isSaved })));
+  }, [initialDeals]);
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- sync personalization prop
+    setCurrentPersonalization(personalization);
+  }, [personalization]);
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- sync needsOnboarding prop
+    setCurrentNeedsOnboarding(needsOnboarding);
+  }, [needsOnboarding]);
+
+  // Listen for taste profile updates (dispatched by ProfileForm after PUT /v1/users/me/taste)
+  useEffect(() => {
+    const handler = () => {
+      void refetchFeed();
+    };
+    window.addEventListener("dealmate:taste-updated", handler);
+    // Also refetch when tab becomes visible again (user returned from profile tab)
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") void refetchFeed();
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    window.addEventListener("focus", handler);
+    return () => {
+      window.removeEventListener("dealmate:taste-updated", handler);
+      document.removeEventListener("visibilitychange", onVisibility);
+      window.removeEventListener("focus", handler);
+    };
+  }, [refetchFeed]);
+
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect -- hydrate client-only localStorage profile after mount
     setUserName(getDisplayName());
@@ -65,33 +122,8 @@ export function FeedClient({
     })();
     // Re-validate personalization client-side with real API cookies.
     // Server component may have rendered fallback without cookies; client has them.
-    void (async () => {
-      const apiFeed = await fetchFeedFromApi({ limit: 1000 });
-      if (apiFeed) {
-        const overrides = getSavedOverrides();
-        setDeals(
-          apiFeed.deals.map(mapCanonicalToDealUI).map((d) => ({
-            ...d,
-            // Server state is the base; a local override wins, so a save made
-            // while signed out is not silently reverted by the refetch.
-            isSaved: overrides[d.id] ?? d.isSaved,
-          })),
-        );
-        setCurrentPersonalization(apiFeed.personalization);
-        setCurrentNeedsOnboarding(apiFeed.needs_onboarding);
-        // If feed already includes similar_users (taste_vector_collab), seed them
-        if (apiFeed.similar_users) setSimilarUsers(apiFeed.similar_users);
-        if (apiFeed.collab_deals) setCollabDealIds(new Set(apiFeed.collab_deals.map((c) => c.deal_id)));
-      }
-    })();
-    // Fetch similar users for Following tab (people like you)
-    void (async () => {
-      const sim = await fetchSimilarUsers(10);
-      if (sim) setSimilarUsers(sim);
-      const collab = await fetchCollabDeals(20);
-      if (collab) setCollabDealIds(new Set(collab.map((c) => c.deal_id)));
-    })();
-  }, []);
+    void refetchFeed();
+  }, [refetchFeed]);
 
   async function refreshAlertsCount() {
     try {
@@ -260,13 +292,6 @@ export function FeedClient({
           {currentPersonalization === "fallback_popular" && !currentNeedsOnboarding && (
             <p className="mb-4 text-[13px] text-ink-secondary">
               Showing popular deals while your taste profile loads.
-            </p>
-          )}
-          {currentPersonalization === "similar_users" && (
-            <p className="mb-4 text-[13px] text-ink-secondary">
-              Based on{" "}
-              <span className="font-semibold text-ink">people who saved what you saved</span>
-              . Tell us what you like to make this sharper.
             </p>
           )}
           {currentPersonalization === "taste_vector_collab" && (

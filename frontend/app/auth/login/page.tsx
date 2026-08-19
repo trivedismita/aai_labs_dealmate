@@ -51,12 +51,16 @@ export default function LoginPage() {
         body: JSON.stringify({ email, password }),
       });
       if (!resp.ok) {
-        if (resp.status !== 404) {
-          const data = (await resp.json().catch(() => ({}))) as AuthApiResponse;
-          setError(data.error?.message || 'Unable to log in.');
-          return;
-        }
-        // 404 — contract-only, fall through to localStorage mirror
+        const data = (await resp.json().catch(() => ({}))) as AuthApiResponse;
+        // Including 404. That used to fall through to the localStorage mirror
+        // below, from when login was a contract-only stub — but it stopped
+        // being one, and the fall-through outlived it: any email plus any
+        // 12-character string then produced a signed-in-looking session with
+        // no password check at all. It granted no server authority, which is
+        // arguably worse, because the UI said "logged in" while every
+        // authenticated request kept 401-ing.
+        setError(data.error?.message || 'Email or password is incorrect.');
+        return;
       } else {
         const data = (await resp.json().catch(() => ({}))) as AuthApiResponse;
         if (data.user) {
@@ -77,14 +81,14 @@ export default function LoginPage() {
         return;
       }
     } catch {
-      setError('Unable to reach the login service.');
-      // fall through to localStorage mirror for dev without backend
+      // Unreachable backend is a failure to log in, not a licence to pretend.
+      // Authentication is the server's answer to give; a client that invents
+      // one when it cannot hear the server is stating something it does not
+      // know.
+      setError('Unable to reach the login service. Please try again.');
     } finally {
       setIsSubmitting(false);
     }
-    const existing = getProfile();
-    saveProfile({ ...existing, email, displayName: existing?.displayName || email.split('@')[0] });
-    router.push(existing ? '/feed' : '/onboarding');
   }
 
   return (

@@ -180,11 +180,7 @@ paths:
         — and issues a CSRF token required on every subsequent mutating request.
 
 
-        Rate limit: 10 / min / IP, with exponential backoff after 5 failures.
-
-
-        **Contract-only build:** returns the response shape but issues no cookie and authenticates nothing.
-        Do not treat a 200 here as a session.'
+        Rate limit: 10 / min / IP, with exponential backoff after 5 failures.'
       operationId: login_v1_auth_login_post
       requestBody:
         content:

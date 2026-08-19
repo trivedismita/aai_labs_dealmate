@@ -51,7 +51,12 @@ export default function SignupPage() {
         credentials: 'include',
         body: JSON.stringify({ email, display_name: displayName || email.split('@')[0], password }),
       });
-      if (!resp.ok && resp.status !== 404) {
+      // `&& resp.status !== 404` used to be here, letting a 404 continue to
+      // onboarding as though the account had been created. That dated from
+      // when POST /v1/users was a stub; it is real now, so a non-2xx means no
+      // account exists and sending the user onward would be a lie they only
+      // discover when their next sign-in fails.
+      if (!resp.ok) {
         const data = (await resp.json().catch(() => ({}))) as AuthApiResponse;
         setError(data.error?.message || 'Unable to create account.');
         return;
@@ -63,13 +68,13 @@ export default function SignupPage() {
       router.push('/onboarding');
       return;
     } catch {
-      setError('Unable to reach the signup service.');
-      // fall through to localStorage mirror so onboarding still works when backend is contract-only (pre-0d54b42)
+      // No fall-through: an unreachable server means no account was created,
+      // and routing to onboarding would have the user configure a profile that
+      // has nowhere to be saved.
+      setError('Unable to reach the signup service. Please try again.');
     } finally {
       setIsSubmitting(false);
     }
-    saveProfile({ email, displayName: displayName || email.split('@')[0] });
-    router.push('/onboarding');
   }
 
   return (

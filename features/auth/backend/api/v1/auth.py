@@ -29,9 +29,7 @@ router = APIRouter(prefix="/v1/auth", tags=["auth"])
         f"On success, sets `{SESSION_COOKIE_NAME}` — httpOnly, Secure, "
         f"SameSite=Lax, {SESSION_TTL_DAYS}-day expiry — and issues a CSRF token "
         "required on every subsequent mutating request.\n\n"
-        "Rate limit: 10 / min / IP, with exponential backoff after 5 failures.\n\n"
-        "**Contract-only build:** returns the response shape but issues no cookie "
-        "and authenticates nothing. Do not treat a 200 here as a session."
+        "Rate limit: 10 / min / IP, with exponential backoff after 5 failures."
     ),
     responses=responses(401, 422, 429),
 )

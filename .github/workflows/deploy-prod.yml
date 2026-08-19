@@ -34,6 +34,12 @@ on:
       - "frontend/**"
       - "features/**"
       - ".github/workflows/deploy-prod.yml"
+      # The migration step shells out to infra/aws/02-run-migrations.sh, which
+      # sources lib.sh — a change to either changes what a deploy does, so it
+      # has to be able to trigger one. Without this, fixes to the deploy path
+      # merge to main and nothing runs, which is indistinguishable from a fix
+      # that ran and silently did nothing.
+      - "infra/aws/**"
   workflow_dispatch:
 
 permissions:

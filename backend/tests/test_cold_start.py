@@ -472,3 +472,25 @@ def test_an_anonymous_visitor_gets_no_neighbours(db):
     assert feed.personalization == "fallback_popular"
     assert feed.similar_users == []
     assert feed.needs_onboarding is False
+
+
+def test_events_from_deleted_users_are_not_cold_start_candidates(db):
+    """§4 retention keeps a deleted user's events as anonymous rows
+    (behavioral_events.user_id is ON DELETE SET NULL). Those rows belong to
+    nobody, so they must not consume a slot against MAX_COLD_START_PER_RUN —
+    and the NULL identity made SQLAlchemy warn on every production run."""
+    ghost = make_user(db)
+    for i in range(3):
+        engage(db, ghost, make_deal(db, f"Orphan TV {i}", "electronics.tv"), "save")
+    # Deleting the user anonymises the events rather than removing them.
+    db.execute(sa.text("DELETE FROM users WHERE id = :u"), {"u": ghost.id})
+    db.flush()
+
+    orphaned = db.scalar(
+        sa.text("SELECT count(*) FROM behavioral_events WHERE user_id IS NULL")
+    )
+    assert orphaned == 3, "precondition: events should survive deletion, anonymised"
+
+    examined, _ = recompute_taste_vectors(db)
+
+    assert examined == 0, "anonymous events produced a candidate"

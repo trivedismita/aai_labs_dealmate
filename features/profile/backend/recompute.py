@@ -171,6 +171,14 @@ def _cold_start_candidates(
         .where(
             TasteProfile.user_id.is_(None),
             BehavioralEvent.action.in_(IMPLICIT_ACTIONS),
+            # `behavioral_events.user_id` is ON DELETE SET NULL — §4 retention
+            # keeps a deleted user's events as anonymous rows. Those rows are
+            # nobody's, so they cannot produce a profile, but the outer join
+            # matches them and they arrive here as a NULL candidate. Harmless
+            # downstream (every lookup on NULL matches nothing) but it wastes a
+            # slot against MAX_COLD_START_PER_RUN and makes SQLAlchemy warn
+            # about a null primary-key identity on every run.
+            BehavioralEvent.user_id.is_not(None),
         )
         .group_by(BehavioralEvent.user_id)
         # Ordered so the cap drains a backlog deterministically. An unordered

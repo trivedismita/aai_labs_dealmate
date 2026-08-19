@@ -90,35 +90,19 @@ jobs:
       # may not have yet (0004 adds taste_profiles.source), and a service that
       # boots against an older schema fails on its first query rather than
       # degrading. Runs as a one-off Fargate task because RDS is not publicly
-      # accessible, so the runner cannot reach it directly — the task
-      # definition and role come from infra/aws/02-run-migrations.sh.
+      # accessible, so the runner cannot reach it directly.
+      #
+      # Delegates to the same script an operator runs by hand. An inline copy
+      # drifted from it immediately: it looked for a default VPC (this account
+      # has none) and set assignPublicIp=ENABLED (no IGW exists to assign from),
+      # so it could only ever have failed. One implementation, exercised both
+      # ways, is the point.
       - name: Apply database migrations
         run: |
           set -euo pipefail
-          CLUSTER=dealmate-ops
-          FAMILY=dealmate-migrate
-          if ! aws ecs describe-task-definition --task-definition "$FAMILY" --region "$AWS_REGION" >/dev/null 2>&1; then
-            echo "::error::$FAMILY task definition missing. Run infra/aws/02-run-migrations.sh once to create it."
-            exit 1
-          fi
-          SUBNETS=$(aws ec2 describe-subnets --region "$AWS_REGION" \
-            --filters "Name=vpc-id,Values=$(aws ec2 describe-vpcs --filters Name=isDefault,Values=true --query 'Vpcs[0].VpcId' --output text --region "$AWS_REGION")" \
-            --query 'Subnets[].[AvailabilityZone,SubnetId]' --output text | sort -u -k1,1 | awk '{print $2}' | paste -sd,)
-          SG=$(aws ec2 describe-security-groups --region "$AWS_REGION" \
-            --filters "Name=group-name,Values=dealmate-migrate-sg" --query 'SecurityGroups[0].GroupId' --output text)
-          TASK=$(aws ecs run-task --cluster "$CLUSTER" --launch-type FARGATE \
-            --task-definition "$FAMILY" --region "$AWS_REGION" \
-            --network-configuration "awsvpcConfiguration={subnets=[$SUBNETS],securityGroups=[$SG],assignPublicIp=ENABLED}" \
-            --query 'tasks[0].taskArn' --output text)
-          aws ecs wait tasks-stopped --cluster "$CLUSTER" --tasks "$TASK" --region "$AWS_REGION"
-          CODE=$(aws ecs describe-tasks --cluster "$CLUSTER" --tasks "$TASK" --region "$AWS_REGION" \
-            --query 'tasks[0].containers[0].exitCode' --output text)
-          aws logs get-log-events --log-group-name /ecs/dealmate-migrate \
-            --log-stream-name "ecs/migrate/${TASK##*/}" --region "$AWS_REGION" \
-            --query 'events[].message' --output text 2>/dev/null | sed 's/^/    /' || true
-          # Deliberately fatal: deploying code against an unmigrated database
-          # is the failure this step exists to prevent, so it must not proceed.
-          [ "$CODE" = "0" ] || { echo "::error::migration exited $CODE"; exit 1; }
+          # The tag just pushed, not :latest — migrate with the schema belonging
+          # to the image this run is about to deploy.
+          IMAGE_TAG="$BACKEND_TAG" ./infra/aws/02-run-migrations.sh
 
       - name: Update App Runner backend service
         run: |

@@ -95,20 +95,45 @@ db_endpoint() {
     --query 'DBInstances[0].Endpoint.Address' --output text
 }
 
-# The VPC everything lands in. Defaults to the account's default VPC, which is
-# what a hackathon account has; override VPC_ID if the service already sits in
-# a dedicated one (00-discover.sh prints it).
+# The VPC everything lands in. Prefers the dedicated dealmate-vpc, then the
+# account's default VPC, because this account has no default VPC at all — SCP
+# p-u7m871v6 blocks Internet Gateway creation, and the VPC that exists was
+# created by hand. Looking only for the default one fails before doing any work.
+VPC_NAME="${VPC_NAME:-dealmate-vpc}"
+
 resolve_vpc() {
   if [ -n "${VPC_ID:-}" ]; then
     log "using VPC_ID=$VPC_ID from the environment"
     return
   fi
+  VPC_ID="$(aws_ ec2 describe-vpcs --filters "Name=tag:Name,Values=$VPC_NAME" \
+    --query 'Vpcs[0].VpcId' --output text 2>/dev/null || true)"
+  if [ -n "$VPC_ID" ] && [ "$VPC_ID" != "None" ]; then
+    log "using $VPC_NAME $VPC_ID"
+    return
+  fi
   VPC_ID="$(aws_ ec2 describe-vpcs --filters Name=isDefault,Values=true \
     --query 'Vpcs[0].VpcId' --output text)"
   if [ -z "$VPC_ID" ] || [ "$VPC_ID" = "None" ]; then
-    die "no default VPC in $REGION. Export VPC_ID=vpc-... explicitly."
+    die "no VPC tagged $VPC_NAME and no default VPC in $REGION. Export VPC_ID=vpc-... explicitly."
   fi
   log "using default VPC $VPC_ID"
+}
+
+# The group actually attached to the running instance, rather than one looked up
+# by name: 01-provision-rds.sh creates dealmate-db-sg, but the instance in this
+# account sits behind dealmate-ecs-sg. Trusting the name grants ingress on a
+# group nothing is using and the migration then times out against the database.
+resolve_db_sg() {
+  DB_SG_ID="$(aws_ rds describe-db-instances --db-instance-identifier "$DB_ID" \
+    --query 'DBInstances[0].VpcSecurityGroups[0].VpcSecurityGroupId' --output text 2>/dev/null || true)"
+  if [ -z "$DB_SG_ID" ] || [ "$DB_SG_ID" = "None" ]; then
+    DB_SG_ID="$(aws_ ec2 describe-security-groups \
+      --filters "Name=group-name,Values=$DB_SG_NAME" "Name=vpc-id,Values=$VPC_ID" \
+      --query 'SecurityGroups[0].GroupId' --output text)"
+  fi
+  [ -n "$DB_SG_ID" ] && [ "$DB_SG_ID" != "None" ] || die "cannot resolve the database security group"
+  log "database security group $DB_SG_ID"
 }
 
 # A DB subnet group needs subnets in at least two availability zones, so this

@@ -82,6 +82,8 @@ aws_ ec2 authorize-security-group-ingress --group-id "$DB_SG_ID" \
 
 if ! aws iam get-role --role-name "$EXEC_ROLE" >/dev/null 2>&1; then
   log "creating IAM role $EXEC_ROLE"
+  # Expected to fail in CI, which cannot write IAM by design. Say so plainly
+  # rather than surfacing a bare AccessDenied from create-role.
   aws iam create-role --role-name "$EXEC_ROLE" --assume-role-policy-document '{
     "Version": "2012-10-17",
     "Statement": [{
@@ -89,13 +91,21 @@ if ! aws iam get-role --role-name "$EXEC_ROLE" >/dev/null 2>&1; then
       "Principal": {"Service": "ecs-tasks.amazonaws.com"},
       "Action": "sts:AssumeRole"
     }]
-  }' >/dev/null
+  }' >/dev/null 2>&1 \
+    || die "$EXEC_ROLE does not exist and cannot be created with these credentials.
+     Run this script once as an operator (SSO admin) to create it."
   aws iam attach-role-policy --role-name "$EXEC_ROLE" \
     --policy-arn arn:aws:iam::aws:policy/service-role/AmazonECSTaskExecutionRolePolicy
   log "waiting for role propagation"
   sleep 10
 fi
 
+# Tolerated rather than required, because the deploy role deliberately cannot
+# write IAM. A pipeline that can create roles and attach policies to them can
+# grant itself anything, which is a worse problem than the one it solves — so
+# CI gets iam:GetRole and a PassRole scoped to this one role, and nothing more.
+# An operator running this script has the permissions to repair the grant; CI
+# just proceeds on the assumption that they already did.
 aws iam put-role-policy --role-name "$EXEC_ROLE" --policy-name read-database-url \
   --policy-document "{
     \"Version\": \"2012-10-17\",
@@ -104,7 +114,8 @@ aws iam put-role-policy --role-name "$EXEC_ROLE" --policy-name read-database-url
       \"Action\": \"secretsmanager:GetSecretValue\",
       \"Resource\": \"$SECRET_ARN\"
     }]
-  }"
+  }" 2>/dev/null \
+  || warn "cannot write $EXEC_ROLE's inline policy; assuming it is already correct"
 
 EXEC_ROLE_ARN="$(aws iam get-role --role-name "$EXEC_ROLE" --query 'Role.Arn' --output text)"
 

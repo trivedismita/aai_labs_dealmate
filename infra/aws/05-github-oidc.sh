@@ -105,6 +105,51 @@ for policy in $MANAGED_POLICIES; do
 done
 
 # --------------------------------------------------------------------------- #
+# What the migration step needs on top of the managed policies
+# --------------------------------------------------------------------------- #
+# The five managed policies cover building and shipping images, but not finding
+# the database, reading its secret's ARN, or handing the execution role to ECS.
+# Without these the deploy authenticates, builds, pushes — and then dies at
+# `db_exists` in 02-run-migrations.sh claiming the instance does not exist,
+# which is what an AccessDenied on rds:DescribeDBInstances looks like.
+#
+# Deliberately absent: iam:CreateRole, iam:AttachRolePolicy, iam:PutRolePolicy.
+# A pipeline that can attach policies to roles can grant itself anything.
+# 02-run-migrations.sh treats those as best-effort so CI proceeds without them.
+
+log "granting migration support permissions"
+aws iam put-role-policy --role-name "$ROLE_NAME" --policy-name dealmate-migrate-support \
+  --policy-document "{
+  \"Version\": \"2012-10-17\",
+  \"Statement\": [
+    {\"Sid\": \"FindTheDatabase\",
+     \"Effect\": \"Allow\",
+     \"Action\": [\"rds:DescribeDBInstances\"],
+     \"Resource\": \"*\"},
+    {\"Sid\": \"ReadSecretMetadataNotItsValue\",
+     \"Effect\": \"Allow\",
+     \"Action\": [\"secretsmanager:DescribeSecret\"],
+     \"Resource\": \"arn:aws:secretsmanager:${REGION}:${ACCOUNT}:secret:dealmate/*\"},
+    {\"Sid\": \"InspectTheMigrateExecutionRole\",
+     \"Effect\": \"Allow\",
+     \"Action\": [\"iam:GetRole\"],
+     \"Resource\": \"arn:aws:iam::${ACCOUNT}:role/dealmate-migrate-exec\"},
+    {\"Sid\": \"PassItOnlyToEcsTasks\",
+     \"Effect\": \"Allow\",
+     \"Action\": [\"iam:PassRole\"],
+     \"Resource\": \"arn:aws:iam::${ACCOUNT}:role/dealmate-migrate-exec\",
+     \"Condition\": {\"StringEquals\": {\"iam:PassedToService\": \"ecs-tasks.amazonaws.com\"}}},
+    {\"Sid\": \"MigrationTaskLogs\",
+     \"Effect\": \"Allow\",
+     \"Action\": [\"logs:PutRetentionPolicy\", \"logs:GetLogEvents\", \"logs:DescribeLogStreams\"],
+     \"Resource\": [
+       \"arn:aws:logs:${REGION}:${ACCOUNT}:log-group:/ecs/dealmate-migrate\",
+       \"arn:aws:logs:${REGION}:${ACCOUNT}:log-group:/ecs/dealmate-migrate:log-stream:*\"
+     ]}
+  ]
+}"
+
+# --------------------------------------------------------------------------- #
 # Verify against what GitHub actually sent
 # --------------------------------------------------------------------------- #
 # The IDs above are constants, and constants rot. CloudTrail records the real

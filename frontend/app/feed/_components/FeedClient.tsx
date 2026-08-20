@@ -104,12 +104,15 @@ export function FeedClient({
 
   useEffect(() => {
     const overrides = getSavedOverrides();
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- sync SSR DealUI props to client state after navigation/refresh
     setDeals(initialDeals.map((d) => ({ ...d, isSaved: overrides[d.id] ?? d.isSaved })));
   }, [initialDeals]);
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- sync personalization prop
     setCurrentPersonalization(personalization);
   }, [personalization]);
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- sync needsOnboarding prop
     setCurrentNeedsOnboarding(needsOnboarding);
   }, [needsOnboarding]);
 
@@ -133,6 +136,7 @@ export function FeedClient({
   }, [refetchFeed]);
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- initial client-only hydration from localStorage + profile
     setUserName(getDisplayName());
     setDeals((prev) => {
       const overrides = getSavedOverrides();

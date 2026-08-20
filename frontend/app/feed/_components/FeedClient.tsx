@@ -2,10 +2,10 @@
 
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import type { DealUI, FeedTab, Personalization, SortBy, SimilarUser } from "../_lib/types";
-import { fetchFeedFromApi, fetchSavedDeals, recordEvents, fetchSimilarUsers, fetchCollabDeals } from "../_lib/api";
+import type { DealUI, FeedTab, Personalization, SortBy, SimilarUser, TaxonomyCategory } from "../_lib/types";
+import { fetchFeedFromApi, fetchSavedDeals, recordEvents, fetchSimilarUsers, fetchCollabDeals, fetchTaxonomy } from "../_lib/api";
 import { timeGreeting, mapCanonicalToDealUI } from "../_lib/mappers";
-import { applyFilters, DEFAULT_FILTERS } from "../_lib/filters";
+import { applyFilters, categoryOptions, DEFAULT_FILTERS } from "../_lib/filters";
 import { getSavedOverrides, setSavedOverride, makeEvent } from "../_lib/savedDeals";
 import { getDisplayName, saveProfile } from "../../../lib/profile";
 import { fetchMe } from "../../../lib/api";
@@ -41,6 +41,11 @@ export function FeedClient({
   const [cursor, setCursor] = useState<string | null>(initialCursor);
   const [loadingMore, setLoadingMore] = useState(false);
   const [sortBy, setSortBy] = useState<SortBy>("relevance");
+  // "" is "All categories". Holds a top-level slug such as "electronics".
+  const [category, setCategory] = useState("");
+  // Labels for the dropdown. Empty until GET /v1/taxonomy answers, and stays
+  // empty if it never does — options fall back to slug-derived labels.
+  const [taxonomy, setTaxonomy] = useState<TaxonomyCategory[]>([]);
   // Time-of-day greeting is client-local; SSR may differ, suppressed on the h1.
   const [greeting] = useState(() => timeGreeting());
   const [userName, setUserName] = useState("there");
@@ -159,6 +164,19 @@ export function FeedClient({
     void refetchFeed();
   }, [refetchFeed]);
 
+  // Category labels are static reference data — fetched once, never refetched
+  // alongside the feed.
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      const categories = await fetchTaxonomy();
+      if (!cancelled && categories) setTaxonomy(categories);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
   async function refreshAlertsCount() {
     try {
       const rows = await listAlerts();
@@ -215,25 +233,42 @@ export function FeedClient({
     };
   }, [tab]);
 
-  const visible = useMemo(() => {
+  // Which deals the active tab is about, before sort and category are applied.
+  // Split out from `visible` so the category dropdown can offer exactly the
+  // categories this tab holds rather than the ones that survived its own filter.
+  const tabDeals = useMemo(() => {
     if (tab === "saved") {
-      const out = savedDeals ?? deals.filter((d) => d.isSaved);
-      return applyFilters(out, { ...DEFAULT_FILTERS, sortBy });
+      return savedDeals ?? deals.filter((d) => d.isSaved);
     }
     if (tab === "following") {
       // People like you: deals saved by similar users (collab) that you haven't hidden
       if (collabDealIds && collabDealIds.size > 0) {
         const collabFiltered = deals.filter((d) => collabDealIds.has(d.id));
-        if (collabFiltered.length > 0) return applyFilters(collabFiltered, { ...DEFAULT_FILTERS, sortBy });
+        if (collabFiltered.length > 0) return collabFiltered;
       }
-      // Fallback: show deals where why_for_you has collab signal (boosted)
-      const boosted = deals.filter((d) => d.whyForYou.includes("people like you") || d.whyForYou.includes("Popular with") || d.whyForYou.includes("Saved by"));
-      if (boosted.length > 0) return applyFilters(boosted, { ...DEFAULT_FILTERS, sortBy });
-      // Last fallback: empty until collab fetch completes
-      return [];
+      // Fallback: show deals where why_for_you has collab signal (boosted).
+      // Empty until the collab fetch completes.
+      return deals.filter((d) => d.whyForYou.includes("people like you") || d.whyForYou.includes("Popular with") || d.whyForYou.includes("Saved by"));
     }
-    return applyFilters(deals, { ...DEFAULT_FILTERS, sortBy });
-  }, [deals, savedDeals, tab, sortBy, collabDealIds]);
+    return deals;
+  }, [deals, savedDeals, tab, collabDealIds]);
+
+  const categories = useMemo(() => categoryOptions(tabDeals, taxonomy), [tabDeals, taxonomy]);
+
+  // A category picked on one tab may hold nothing on the next, and a refetch can
+  // retire it entirely. Ignoring the stale selection rather than clearing it
+  // means switching back restores the filter instead of silently losing it.
+  const activeCategory = categories.some((c) => c.slug === category) ? category : "";
+
+  const visible = useMemo(
+    () =>
+      applyFilters(tabDeals, {
+        ...DEFAULT_FILTERS,
+        sortBy,
+        categories: activeCategory ? [activeCategory] : [],
+      }),
+    [tabDeals, sortBy, activeCategory],
+  );
 
   const counts = useMemo(
     () => ({
@@ -273,11 +308,14 @@ export function FeedClient({
         counts={counts}
         alertsNewCount={alertsNewCount}
         sortBy={sortBy}
+        categories={categories}
+        category={activeCategory}
         onTabChange={(t) => {
           setTab(t);
           if (t === "alerts") void refreshAlertsCount();
         }}
         onSortChange={setSortBy}
+        onCategoryChange={setCategory}
       />
 
       {tab === "alerts" ? (
@@ -311,16 +349,22 @@ export function FeedClient({
             </div>
           )}
           {visible.length === 0 ? (
-            <div className="rounded-[20px] border border-border bg-white p-8 text-center">
-              <p className="text-sm font-medium text-ink">No collab deals yet.</p>
-              <p className="mt-1 text-xs text-ink-tertiary">When people with similar taste save deals, they&apos;ll appear here. Try For You in the meantime.</p>
-            </div>
+            // Distinguish "nobody like you saved anything" from "your category
+            // filter excluded what they did save" — only the latter is fixable.
+            activeCategory ? (
+              <EmptyState onAction={() => setCategory("")} />
+            ) : (
+              <div className="rounded-[20px] border border-border bg-white p-8 text-center">
+                <p className="text-sm font-medium text-ink">No collab deals yet.</p>
+                <p className="mt-1 text-xs text-ink-tertiary">When people with similar taste save deals, they&apos;ll appear here. Try For You in the meantime.</p>
+              </div>
+            )
           ) : (
             <DealsGrid deals={visible} onSave={handleSave} onOpen={handleOpen} />
           )}
         </>
       ) : visible.length === 0 ? (
-        <EmptyState />
+        <EmptyState onAction={activeCategory ? () => setCategory("") : undefined} />
       ) : (
         <>
           {currentPersonalization === "fallback_popular" && !currentNeedsOnboarding && (

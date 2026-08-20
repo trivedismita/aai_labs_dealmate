@@ -149,6 +149,15 @@ export interface DealUI {
   publishedAt: string | null;
 }
 
+// `GET /v1/taxonomy` categories (§3.4) — two levels, `parent` null on the
+// top-level rows. Fetched rather than hardcoded so the client never carries its
+// own copy of the enum.
+export interface TaxonomyCategory {
+  slug: string;
+  label: string;
+  parent: string | null;
+}
+
 export type SortBy =
   | "relevance"
   | "newest"
@@ -164,6 +173,15 @@ export interface Filters {
   priceMax: number | null;
   minDiscountPct: number | null;
   sortBy: SortBy;
+}
+
+// One entry in the feed's category dropdown. `slug` is a top-level category,
+// and `count` is how many deals on the current tab sit under it — a deal on the
+// leaf `electronics.tv` counts towards `electronics`.
+export interface CategoryFilterOption {
+  slug: string;
+  label: string;
+  count: number;
 }
 
 export type FeedTab = "for_you" | "following" | "saved" | "alerts";

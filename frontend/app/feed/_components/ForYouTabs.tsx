@@ -157,42 +157,80 @@ export function ForYouTabs({
         )}
       </div>
 
-      {/* Right side: categories + sort kept at far right */}
+      {/* Right side: categories + sort kept at far right — custom arrow so it sits inside pill, not at edge */}
       {active !== "alerts" && (
         <div className="ml-auto flex items-center gap-2">
           {categories.length > 0 && (
+            <div className="relative">
+              <select
+                aria-label="Filter deals by category"
+                value={category}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  if (val === "" || allowedCategories.has(val)) onCategoryChange(val);
+                }}
+                className="h-8 max-w-[200px] appearance-none rounded-full border border-border bg-white pl-3 pr-8 text-[13px] font-medium text-ink outline-none focus:border-fb"
+              >
+                <option value="">All categories</option>
+                {categories.map((c) => (
+                  <option key={c.slug} value={c.slug}>
+                    {c.label} ({c.count})
+                  </option>
+                ))}
+              </select>
+              <span
+                aria-hidden="true"
+                className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-ink-tertiary"
+              >
+                <svg
+                  width="12"
+                  height="12"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                >
+                  <path d="m6 9 6 6 6-6" />
+                </svg>
+              </span>
+            </div>
+          )}
+          <div className="relative">
             <select
-              aria-label="Filter deals by category"
-              value={category}
+              aria-label="Sort deals"
+              value={sortBy}
               onChange={(e) => {
                 const val = e.target.value;
-                if (val === "" || allowedCategories.has(val)) onCategoryChange(val);
+                if (isValidSort(val)) onSortChange(val);
               }}
-              className="h-8 max-w-[200px] rounded-full border border-border bg-white pl-3 pr-9 text-[13px] font-medium text-ink outline-none focus:border-fb"
+              className="h-8 appearance-none rounded-full border border-border bg-white pl-3 pr-8 text-[13px] font-medium text-ink outline-none focus:border-fb"
             >
-              <option value="">All categories</option>
-              {categories.map((c) => (
-                <option key={c.slug} value={c.slug}>
-                  {c.label} ({c.count})
+              {SORT_OPTIONS.map((o) => (
+                <option key={o.value} value={o.value}>
+                  {o.label}
                 </option>
               ))}
             </select>
-          )}
-          <select
-            aria-label="Sort deals"
-            value={sortBy}
-            onChange={(e) => {
-              const val = e.target.value;
-              if (isValidSort(val)) onSortChange(val);
-            }}
-            className="h-8 rounded-full border border-border bg-white pl-3 pr-9 text-[13px] font-medium text-ink outline-none focus:border-fb"
-          >
-            {SORT_OPTIONS.map((o) => (
-              <option key={o.value} value={o.value}>
-                {o.label}
-              </option>
-            ))}
-          </select>
+            <span
+              aria-hidden="true"
+              className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-ink-tertiary"
+            >
+              <svg
+                width="12"
+                height="12"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              >
+                <path d="m6 9 6 6 6-6" />
+              </svg>
+            </span>
+          </div>
         </div>
       )}
     </div>

@@ -1,0 +1,36 @@
+version = "1.0"
+
+[task]
+name = "dealmate-submit-feed-category-sync"
+description = "Ensure submitted deals appear first in feed as saved, new categories propagate to taxonomy/profile, and provide explicit category CRUD API working locally and prod."
+authors = [{ name = "Dealmate Team", email = "dealmate@example.com" }]
+keywords = ["dealmate", "taxonomy", "feed", "deals", "alerts", "category-crud"]
+format = "terminal_bench_single_turn"
+workstream = "swe_public_repo"
+
+[metadata]
+author_name = "Dealmate Team"
+author_email = "dealmate@example.com"
+difficulty = "medium"
+category = "full_stack"
+category_usecase = "api_development"
+category_subdomain = "e_commerce"
+reward_type = "binary"
+languages = ["python", "typescript"]
+tags = ["fastapi", "nextjs", "taxonomy", "feed-ranking", "pgvector"]
+expert_time_estimate_min = 90.0
+junior_time_estimate_min = 240.0
+
+[verifier]
+timeout_sec = 180.0
+
+[agent]
+timeout_sec = 1200.0
+
+[environment]
+build_timeout_sec = 600.0
+cpus = 2
+memory_mb = 4096
+storage_mb = 10240
+gpus = 0
+allow_internet = true

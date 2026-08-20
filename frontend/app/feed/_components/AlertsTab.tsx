@@ -87,6 +87,10 @@ export function AlertsTab({ onSave, onOpen, onCountsChange }: AlertsTabProps) {
       await createAlert(raw.trim(), parseRes.parsed);
       setRaw("");
       setParseRes(null);
+      // Requirement: new category from alert should appear in category list / profile
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(new CustomEvent("dealmate:taxonomy-updated"));
+      }
       await load();
     } catch (e) {
       // The server's message is the useful one — "You already have 20 active

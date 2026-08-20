@@ -66,6 +66,33 @@ export const BUDGET_OPTIONS: { id: 'budget' | 'mid' | 'premium'; label: string }
 export const ALLOWED_CATEGORIES = new Set(CATEGORY_OPTIONS.map((c) => c.id));
 export const ALLOWED_MERCHANTS = new Set(MERCHANT_OPTIONS.map((m) => m.id));
 
+// Validation for dynamic taxonomy: accepts any slug matching backend pattern, not just hardcoded fallback
+const CATEGORY_SLUG_RE = /^[a-z0-9]+(\.[a-z0-9-]+)?$/;
+const GENERIC_SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+
+export function isValidCategorySlug(slug: string): boolean {
+  if (!slug) return false;
+  const lowered = slug.toLowerCase();
+  if (ALLOWED_CATEGORIES.has(lowered)) return true;
+  return CATEGORY_SLUG_RE.test(lowered);
+}
+
+export function isValidMerchantId(slug: string): boolean {
+  if (!slug) return false;
+  const lowered = slug.toLowerCase();
+  if (ALLOWED_MERCHANTS.has(lowered)) return true;
+  // Allow any reasonable slug for dynamic merchants (external merchants from submit flow)
+  return GENERIC_SLUG_RE.test(lowered) || CATEGORY_SLUG_RE.test(lowered) || /^[a-z0-9-]+$/.test(lowered);
+}
+
+export function isValidAttributeSlug(slug: string): boolean {
+  if (!slug) return false;
+  const lowered = slug.toLowerCase().trim();
+  if (!lowered) return false;
+  // Attributes are single tokens, kebab-case, allow any non-empty reasonable string
+  return GENERIC_SLUG_RE.test(lowered) || /^[a-z0-9-_]+$/.test(lowered) || lowered.length <= 80;
+}
+
 export function getLocalTimezone() {
   return Intl.DateTimeFormat().resolvedOptions().timeZone || 'America/Los_Angeles';
 }
@@ -94,9 +121,10 @@ export function buildProfile(partial: Partial<TasteProfile>): TasteProfile {
 
 export function isProfileComplete(profile: Pick<TasteProfile, 'categories' | 'priceMin' | 'priceMax' | 'merchants'>) {
   const hasValidPrice = profile.priceMax > profile.priceMin && profile.priceMin >= 0 && profile.priceMax <= 100000;
-  const hasValidCats = profile.categories.length >= 3 && profile.categories.every((c) => ALLOWED_CATEGORIES.has(c));
-  const hasValidMerch = (profile as TasteProfile).merchants?.length >= 1 && (profile as TasteProfile).merchants.every((m) => ALLOWED_MERCHANTS.has(m));
-  // 1P hardened: require 3 cats + valid price (0-100000) + 1 merchant (was bypassable OR) — merged from main 9b0e611
+  const hasValidCats = profile.categories.length >= 3 && profile.categories.every((c) => isValidCategorySlug(c));
+  const hasValidMerch = (profile as TasteProfile).merchants?.length >= 1 && (profile as TasteProfile).merchants.every((m) => isValidMerchantId(m));
+  // Updated to accept dynamic categories from DB (custom.*) and external merchants from submit flow
+  // Works both locally (docker postgres) and prod (AWS)
   return hasValidCats && hasValidPrice && hasValidMerch;
 }
 

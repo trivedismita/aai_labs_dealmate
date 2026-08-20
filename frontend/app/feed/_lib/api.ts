@@ -1,4 +1,4 @@
-import type { FeedResponse, EventPayload, SimilarUser, CollabDeal } from "./types";
+import type { FeedResponse, EventPayload, SimilarUser, CollabDeal, TaxonomyCategory } from "./types";
 import { MOCK_DEALS } from "./mockDeals";
 import { buildApiUrl } from "../../../lib/api";
 
@@ -108,6 +108,26 @@ export async function fetchCollabDeals(limit = 20): Promise<CollabDeal[] | null>
     if (!res.ok) return null;
     const data = (await res.json()) as CollabDeal[];
     return Array.isArray(data) ? data : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Category vocabulary for the feed's filter — `GET /v1/taxonomy` (§6.2).
+ *
+ * Unlike the feed calls this is public and identical for everyone, so it is
+ * left cacheable: the endpoint sends `Cache-Control: max-age=3600` and an ETag,
+ * and forcing `no-store` here would refetch the same 22 rows on every mount.
+ * Returns null when unreachable — the caller falls back to slug-derived labels
+ * rather than dropping the filter.
+ */
+export async function fetchTaxonomy(): Promise<TaxonomyCategory[] | null> {
+  try {
+    const res = await fetch(buildApiUrl("/v1/taxonomy"), { credentials: "include" });
+    if (!res.ok) return null;
+    const data = (await res.json()) as { categories?: TaxonomyCategory[] };
+    return Array.isArray(data.categories) ? data.categories : null;
   } catch {
     return null;
   }

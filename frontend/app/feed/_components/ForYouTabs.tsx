@@ -1,14 +1,19 @@
 "use client";
 
-import type { FeedTab, SortBy } from "../_lib/types";
+import type { CategoryFilterOption, FeedTab, SortBy } from "../_lib/types";
 
 interface ForYouTabsProps {
   active: FeedTab;
   counts: { for_you: number; following: number; saved: number; alerts: number };
   alertsNewCount?: number;
   sortBy: SortBy;
+  /** Top-level categories present on the active tab, pre-sorted by label. */
+  categories: CategoryFilterOption[];
+  /** Selected category slug, or "" for all. */
+  category: string;
   onTabChange: (tab: FeedTab) => void;
   onSortChange: (sort: SortBy) => void;
+  onCategoryChange: (category: string) => void;
 }
 
 const ALLOWED_TABS = new Set<FeedTab>(["for_you", "following", "saved", "alerts"]);
@@ -40,9 +45,15 @@ export function ForYouTabs({
   counts,
   alertsNewCount = 0,
   sortBy,
+  categories,
+  category,
   onTabChange,
   onSortChange,
+  onCategoryChange,
 }: ForYouTabsProps) {
+  // Mirrors the sort allowlist: never hand the parent a slug we didn't offer.
+  const allowedCategories = new Set(categories.map((c) => c.slug));
+
   return (
     <div className="mb-5 flex flex-wrap items-center gap-3">
       <div role="tablist" aria-label="Feed tabs" className="flex flex-wrap items-center gap-2">
@@ -86,7 +97,25 @@ export function ForYouTabs({
       </div>
 
       {active !== "alerts" && (
-        <div className="ml-auto">
+        <div className="ml-auto flex items-center gap-2">
+          {categories.length > 0 && (
+            <select
+              aria-label="Filter deals by category"
+              value={category}
+              onChange={(e) => {
+                const val = e.target.value;
+                if (val === "" || allowedCategories.has(val)) onCategoryChange(val);
+              }}
+              className="h-8 max-w-[200px] rounded-full border border-border bg-white px-3 text-[13px] font-medium text-ink outline-none focus:border-fb"
+            >
+              <option value="">All categories</option>
+              {categories.map((c) => (
+                <option key={c.slug} value={c.slug}>
+                  {c.label} ({c.count})
+                </option>
+              ))}
+            </select>
+          )}
           <select
             aria-label="Sort deals"
             value={sortBy}

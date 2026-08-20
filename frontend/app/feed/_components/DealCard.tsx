@@ -145,7 +145,27 @@ export function DealCard({ deal, onSave, onOpen }: DealCardProps) {
             {deal.merchantName.charAt(0)}
           </span>
           <span className="truncate">
-            {deal.merchantName} · {deal.category.split(".").pop()}
+            {deal.merchantName} · {(() => {
+              const top = deal.category.split(".")[0] || "";
+              // Map custom.* back to meaningful top-level when possible using taxonomy label fallback
+              // For health.supplement, show Health not supplement/multivitamin
+              const map: Record<string, string> = {
+                electronics: "Electronics",
+                health: "Health",
+                grocery: "Grocery",
+                beauty: "Beauty",
+                home: "Home",
+                apparel: "Apparel",
+                gaming: "Gaming",
+                outdoors: "Outdoors",
+                baby: "Baby",
+                tools: "Tools",
+                auto: "Auto",
+                travel: "Travel",
+                custom: "General",
+              };
+              return map[top] ?? top.charAt(0).toUpperCase() + top.slice(1);
+            })()}
           </span>
         </div>
 

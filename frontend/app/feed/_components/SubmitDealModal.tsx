@@ -11,15 +11,17 @@ function getCsrfToken(): string {
 
 type ExtractedForPublish = {
   merchantId: string;
+  merchantName: string;
   price: string;
+  listPrice?: string | null;
   product: string;
+  category: string;
+  attributes?: string[];
+  brandSlug?: string | null;
   status: string;
   updatedAt?: string;
+  confidence?: Record<string, number>;
 };
-
-function pct(value: number | undefined, fallback: number): number {
-  return Math.round((value ?? fallback) * 100);
-}
 
 function fromWireForPublish(payload: {
   deal: {
@@ -30,16 +32,26 @@ function fromWireForPublish(payload: {
     canonical_url: string;
     status: string;
     updated_at: string;
+    attributes?: string[] | null;
+    brand_slug?: string | null;
   };
   field_confidence: Record<string, number>;
 }): ExtractedForPublish {
-  const { deal } = payload;
+  const { deal, field_confidence } = payload;
+  // deal may have attributes at top-level or inside deal object depending on backend version
+  const attrs = (payload as any).deal?.attributes ?? (payload as any).attributes ?? [];
   return {
     product: deal.title,
     merchantId: deal.merchant.id,
+    merchantName: deal.merchant.name,
     price: deal.price.current,
+    listPrice: deal.price.list,
+    category: deal.category,
+    attributes: Array.isArray(attrs) ? attrs : [],
+    brandSlug: (deal as any).brand_slug ?? null,
     status: deal.status,
     updatedAt: deal.updated_at,
+    confidence: field_confidence,
   };
 }
 
@@ -57,6 +69,7 @@ export function SubmitDealModal({ open, onClose, onPublished }: SubmitDealModalP
   const [notice, setNotice] = useState<string | null>(null);
   const [isExtracting, setIsExtracting] = useState(false);
   const [dealId, setDealId] = useState<string | null>(null);
+  const [extracted, setExtracted] = useState<ExtractedForPublish | null>(null);
 
   // Reset when opened
   useEffect(() => {
@@ -67,6 +80,7 @@ export function SubmitDealModal({ open, onClose, onPublished }: SubmitDealModalP
       setNotice(null);
       setIsExtracting(false);
       setDealId(null);
+      setExtracted(null);
     }
   }, [open]);
 
@@ -120,6 +134,8 @@ export function SubmitDealModal({ open, onClose, onPublished }: SubmitDealModalP
         if (data.deal && data.field_confidence) {
           const next = fromWireForPublish(data);
           lastExtracted = next;
+          setExtracted(next);
+          setNotice(`Extracted: ${next.product.slice(0, 60)} — ${next.category} ${next.attributes?.length ? `· ${next.attributes.join(", ")}` : ""}`);
           if (next.status !== "extracting") break;
         }
       } catch {
@@ -127,9 +143,9 @@ export function SubmitDealModal({ open, onClose, onPublished }: SubmitDealModalP
       }
     }
 
-    // Auto-publish
+    // Auto-publish – ensures correct fields populated via LLM analysis before publish
     if (lastExtracted && lastExtracted.status === "needs_review") {
-      setNotice("Publishing to feed…");
+      setNotice(`Publishing "${lastExtracted.product.slice(0, 50)}" to feed…`);
       try {
         const publishRes = await fetch(buildApiUrl(`/v1/deals/${activeDealId}/publish`), {
           method: "POST",
@@ -290,6 +306,40 @@ export function SubmitDealModal({ open, onClose, onPublished }: SubmitDealModalP
             <p className="rounded-2xl bg-fb-light px-3 py-2.5 text-sm font-medium text-fb" role="status">
               {notice}
             </p>
+          )}
+
+          {extracted && (
+            <div className="rounded-2xl border border-border bg-white p-3">
+              <p className="text-[13px] font-semibold text-ink">{extracted.product}</p>
+              <div className="mt-2 flex flex-wrap gap-1.5">
+                <span className="rounded-full bg-fb-light px-2.5 py-1 text-[11px] font-semibold text-fb">{extracted.category}</span>
+                {extracted.brandSlug && (
+                  <span className="rounded-full bg-ink/5 px-2.5 py-1 text-[11px] font-semibold text-ink">{extracted.brandSlug}</span>
+                )}
+                {extracted.merchantName && (
+                  <span className="rounded-full bg-ink/5 px-2.5 py-1 text-[11px] font-semibold text-ink">{extracted.merchantName}</span>
+                )}
+                <span className="rounded-full bg-[#e6f4ee] px-2.5 py-1 text-[11px] font-bold text-[#0a7a42]">${extracted.price}</span>
+                {extracted.listPrice && (
+                  <span className="rounded-full bg-ink/5 px-2.5 py-1 text-[11px] font-medium text-ink-secondary line-through">${extracted.listPrice}</span>
+                )}
+              </div>
+              {extracted.attributes && extracted.attributes.length > 0 && (
+                <div className="mt-2 flex flex-wrap gap-1">
+                  {extracted.attributes.map((a) => (
+                    <span key={a} className="rounded-full border border-border bg-white px-2 py-0.5 text-[10px] font-medium text-ink-secondary">
+                      {a}
+                    </span>
+                  ))}
+                </div>
+              )}
+              {extracted.confidence && (
+                <p className="mt-2 text-[11px] text-ink-tertiary">
+                  Confidence: cat {Math.round((extracted.confidence["category"] ?? 0) * 100)}% · title {Math.round((extracted.confidence["title"] ?? 0) * 100)}% · price {Math.round((extracted.confidence["price.current"] ?? 0) * 100)}%
+                  {extracted.confidence["brand"] ? ` · brand ${Math.round(extracted.confidence["brand"] * 100)}%` : ""}
+                </p>
+              )}
+            </div>
           )}
 
           <div className="mt-2 flex items-center justify-end gap-3">

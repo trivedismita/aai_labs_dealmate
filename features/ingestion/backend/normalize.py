@@ -190,6 +190,28 @@ def _merchant_from_envelope(env: dict[str, Any]) -> dict[str, Any]:
 
 
 def _category_from_envelope(env: dict[str, Any], hints: list[str]) -> str:
+    """
+    Enhanced category inference using LLM-aware classifier.
+
+    Falls back to original simple heuristics if new classifier unavailable,
+    ensuring ingestion still populates correct category based on product name.
+    """
+    try:
+        from features.deals.backend.category_classifier import classify_category
+
+        title = env.get("title") or ""
+        summary = env.get("summary_html") or env.get("content_html") or ""
+        res = classify_category(title, summary, None, None, None, use_llm=False)
+        # Respect hints: if hint maps to valid category and classifier is low-confidence fallback, prefer hint
+        if res.confidence < 0.55:
+            for h in hints:
+                if h in CATEGORY_MAP:
+                    return CATEGORY_MAP[h]
+        return res.slug
+    except Exception:
+        # Fallback to original heuristic
+        pass
+
     title = (env.get("title") or "").lower()
     if (
         "nintendo" in title
@@ -360,20 +382,27 @@ def normalize_envelope(
     category = _category_from_envelope(env, category_hints)
     category_conf = 0.8 if category != "electronics" else 0.5
 
-    # attributes from title keywords
-    attrs: list[str] = []
-    for kw in [
-        "oled",
-        "4k",
-        "65",
-        "55",
-        "refurbished",
-        "open-box",
-        "gaming",
-        "wireless",
-    ]:
-        if kw in lower_all:
-            attrs.append(kw)
+    # attributes – enhanced extraction to populate correct attributes
+    try:
+        from features.deals.backend.category_classifier import (
+            enhanced_attribute_extraction,
+        )
+
+        attrs = enhanced_attribute_extraction(title, f"{summary} {content}", None)
+    except Exception:
+        attrs = []
+        for kw in [
+            "oled",
+            "4k",
+            "65",
+            "55",
+            "refurbished",
+            "open-box",
+            "gaming",
+            "wireless",
+        ]:
+            if kw in lower_all:
+                attrs.append(kw)
 
     # evidence snippets
     evidence = {}

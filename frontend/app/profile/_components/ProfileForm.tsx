@@ -141,10 +141,33 @@ export function ProfileForm({ mode }: ProfileFormProps) {
         ]);
         if (!cancelled && taxRes.ok) {
           const data = await taxRes.json();
-          const leaves = (data.categories || []).filter((c: { parent: string | null }) => c.parent !== null);
-          if (leaves.length) {
+          const rawLeaves = (data.categories || []).filter((c: { parent: string | null }) => c.parent !== null);
+          if (rawLeaves.length) {
+            // Deduplicate by label (case-insensitive) to avoid showing Health twice
+            // when both health.general and health.supplement exist, and Pet Food twice
+            // when custom.pets-pet-food and pets.pet-food coexist.
+            // Keep first slug per label, prefer canonical dotted slug over custom.* prefix.
+            const seen = new Map<string, { slug: string; label: string }>();
+            for (const c of rawLeaves as { slug: string; label: string }[]) {
+              const key = c.label.trim().toLowerCase();
+              if (!key) continue;
+              const existing = seen.get(key);
+              if (!existing) {
+                seen.set(key, c);
+              } else {
+                // Prefer canonical (non-custom) and shorter slug when duplicate label
+                const isExistingCustom = existing.slug.startsWith('custom.');
+                const isNewCustom = c.slug.startsWith('custom.');
+                if (isExistingCustom && !isNewCustom) {
+                  seen.set(key, c);
+                } else if (isExistingCustom === isNewCustom && c.slug.length < existing.slug.length) {
+                  seen.set(key, c);
+                }
+              }
+            }
+            const deduped = Array.from(seen.values());
             // Show all leaves, including dynamic `custom.*` categories, not just the first 12.
-            setCategoryOptions(leaves.map((c: { slug: string; label: string }) => ({ id: c.slug, label: c.label })));
+            setCategoryOptions(deduped.map((c) => ({ id: c.slug, label: c.label })));
           }
           const attrs = (data.attributes || []).map((a: { slug: string }) => a.slug);
           if (attrs.length) {

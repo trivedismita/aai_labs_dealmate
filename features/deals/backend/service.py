@@ -35,34 +35,203 @@ _FETCH_TIMEOUT_SECONDS = 7
 _USER_AGENT = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124 Safari/537.36 Dealmate/1.0"
 
 _CATEGORY_HINTS: tuple[tuple[tuple[str, ...], str], ...] = (
+    # Highest priority: health & supplements – previously missing, caused multivitamin → electronics
+    (
+        (
+            "multivitamin",
+            "vitamin",
+            "supplement",
+            "probiotic",
+            "collagen",
+            "omega",
+            "fish oil",
+            "magnesium",
+            "zinc",
+            "vitamin d",
+            "vitamin c",
+            "gummy vitamin",
+            "multivitamin gummies",
+        ),
+        "health.supplement",
+    ),
+    (
+        (
+            "protein powder",
+            "protein bar",
+            "protein shake",
+            "creatine",
+            "pre workout",
+            "whey protein",
+        ),
+        "health.supplement",
+    ),
+    # Grocery & pantry – tea, coffee etc should not become electronics
+    (
+        ("green tea", "black tea", "herbal tea", "tea bags", "matcha", "chai tea"),
+        "grocery.pantry",
+    ),
+    (("coffee", "espresso", "cold brew", "k-cup", "coffee beans"), "grocery.pantry"),
+    (
+        ("snack", "chocolate", "cookies", "chips", "granola", "energy bar"),
+        "grocery.pantry",
+    ),
+    (
+        ("olive oil", "cooking oil", "honey", "peanut butter", "almond butter"),
+        "grocery.pantry",
+    ),
+    # Pet & baby – more specific than generic
+    (
+        (
+            "pet supply",
+            "dog food",
+            "cat food",
+            "aquarium",
+            "dog treats",
+            "cat treats",
+            "pet food",
+        ),
+        "Pet supplies",
+    ),
+    (
+        ("diaper", "baby formula", "baby food", "stroller", "car seat", "baby carrier"),
+        "baby.gear",
+    ),
+    # Electronics – specific
     (("television", " oled ", " qled ", " smart tv", " tv "), "electronics.tv"),
     (("laptop", "notebook", "macbook", "chromebook"), "electronics.laptop"),
-    (("headphone", "earbud", "speaker", "soundbar"), "electronics.audio"),
-    (("smartphone", "iphone", "android phone"), "electronics.phone"),
-    (("tablet", "ipad"), "Tablets"),
-    (("smartwatch", "fitness tracker"), "electronics.wearable"),
-    (("console", "playstation", "xbox", "nintendo switch"), "gaming.console"),
+    (
+        ("headphone", "earbud", "airpod", "airpods", "speaker", "soundbar", "earbuds"),
+        "electronics.audio",
+    ),
+    (
+        ("smartphone", "iphone", "android phone", "galaxy s", "pixel phone"),
+        "electronics.phone",
+    ),
+    (("ipad", "galaxy tab", "android tablet", "tablet computer"), "Tablets"),
+    (
+        ("smartwatch", "fitness tracker", "apple watch", "galaxy watch"),
+        "electronics.wearable",
+    ),
+    (
+        ("console", "playstation", "xbox", "nintendo switch", "ps5", "ps4"),
+        "gaming.console",
+    ),
     (("video game", " pc game", "game download"), "gaming.games"),
-    (("keyboard", "gaming mouse", "graphics card", " gpu "), "gaming.pc"),
-    (("shoe", "sneaker", "boot", "sandal"), "apparel.shoes"),
-    (("skincare", "moisturizer", "serum", "sunscreen"), "beauty.skincare"),
-    (("stroller", "car seat", "baby carrier"), "baby.gear"),
-    (("power tool", "drill", "saw kit"), "tools.power"),
-    (("tent", "sleeping bag", "camping"), "outdoors.camping"),
-    (("treadmill", "exercise bike", "fitness"), "outdoors.fitness"),
-    (("luggage", "suitcase", "carry-on"), "travel.luggage"),
-    (("vacuum", "washer", "dryer", "refrigerator"), "home.appliance"),
-    (("sofa", "couch", "desk", "chair", "table"), "home.furniture"),
-    (("cookware", "coffee maker", "blender", "air fryer"), "home.kitchen"),
+    (("keyboard", "gaming mouse", "graphics card", " gpu ", "gaming pc"), "gaming.pc"),
+    (("shoe", "sneaker", "boot", "sandal", "running shoe"), "apparel.shoes"),
+    (("skincare", "moisturizer", "serum", "sunscreen", "retinol"), "beauty.skincare"),
+    (
+        (
+            "toothpaste",
+            "toothbrush",
+            "mouthwash",
+            "shampoo",
+            "conditioner",
+            "deodorant",
+            "lotion",
+            "soap bar",
+        ),
+        "beauty.skincare",
+    ),
+    (("power tool", "drill", "saw kit", "power tools", "sander"), "tools.power"),
+    (("tent", "sleeping bag", "camping", "hiking"), "outdoors.camping"),
+    (
+        ("treadmill", "exercise bike", "dumbbell", "yoga mat", "resistance band"),
+        "outdoors.fitness",
+    ),
+    (("luggage", "suitcase", "carry-on", "backpack", "duffel"), "travel.luggage"),
+    (
+        ("vacuum", "washer", "dryer", "refrigerator", "air purifier", "humidifier"),
+        "home.appliance",
+    ),
+    (
+        (
+            "sofa",
+            "couch",
+            "desk",
+            "chair",
+            "table",
+            "bed frame",
+            "mattress",
+            "furniture",
+        ),
+        "home.furniture",
+    ),
+    (
+        (
+            "cookware",
+            "coffee maker",
+            "blender",
+            "air fryer",
+            "knife set",
+            "cutting board",
+            "kitchen",
+        ),
+        "home.kitchen",
+    ),
     (("book", "paperback", "hardcover", "kindle"), "Books"),
-    (("pet supply", "dog food", "cat food", "aquarium"), "Pet supplies"),
     (("toy", "lego", "doll", "action figure"), "Toys"),
+    (("auto part", "car part", "motor oil", "brake pad"), "auto.parts"),
+)
+
+# Generic words that should never become a category by themselves
+_GENERIC_CATEGORY_STOPWORDS = frozenset(
+    {
+        "deal",
+        "sale",
+        "pack",
+        "count",
+        "bottle",
+        "tablets",
+        "capsules",
+        "softgels",
+        "gummies",
+        "chewables",
+        "new",
+        "best",
+        "top",
+        "organic",
+        "natural",
+        "made",
+        "nature",
+        "made",
+        "with",
+        "for",
+        "and",
+        "the",
+        "100",
+        "60",
+        "30",
+        "90",
+        "limited",
+        "time",
+        "free",
+        "shipping",
+        "prime",
+        "amazon",
+        "walmart",
+        "target",
+        "count",
+        "ct",
+        "oz",
+        "mg",
+        "mcg",
+        "iu",
+    }
 )
 
 _DISCOVERABLE_ATTRIBUTES = (
-    "noise cancelling", "waterproof", "rechargeable", "eco friendly", "organic",
-    "hardcover", "paperback", "stainless steel", "energy efficient",
+    "noise cancelling",
+    "waterproof",
+    "rechargeable",
+    "eco friendly",
+    "organic",
+    "hardcover",
+    "paperback",
+    "stainless steel",
+    "energy efficient",
 )
+
 
 def canonicalize_url(raw: str) -> str:
     p = urlparse(raw.strip())
@@ -74,13 +243,19 @@ def canonicalize_url(raw: str) -> str:
     netloc = f"{host}{port}"
     qs = parse_qs(p.query, keep_blank_values=True)
     filtered = {k: v for k, v in qs.items() if k.lower() not in _TRACKING_PARAMS}
-    query = "&".join(f"{k}={v[0]}" for k, v in sorted(filtered.items())) if filtered else ""
+    query = (
+        "&".join(f"{k}={v[0]}" for k, v in sorted(filtered.items())) if filtered else ""
+    )
     path = p.path.rstrip("/") or "/"
     return urlunparse((scheme, netloc, path, "", query, ""))
 
+
 def fingerprint_for(canonical_url: str, title: str, price: str, merchant: str) -> str:
-    seed = "|".join([canonical_url.lower(), title.strip().lower(), price, merchant.lower()])
+    seed = "|".join(
+        [canonical_url.lower(), title.strip().lower(), price, merchant.lower()]
+    )
     return hashlib.sha256(seed.encode()).hexdigest()
+
 
 def run_extraction_stub(deal_id: str) -> dict:
     h = hashlib.sha256(deal_id.encode()).hexdigest()
@@ -97,7 +272,9 @@ def run_extraction_stub(deal_id: str) -> dict:
         "overall": 0.62,
     }
 
+
 # --- External helpers required by tests ---
+
 
 def is_private_host(host: str) -> bool:
     raw = host.strip().lower()
@@ -108,15 +285,28 @@ def is_private_host(host: str) -> bool:
         if ":" in raw:
             raw = raw.split(":")[0]
     raw = raw.strip("[]").lower()
-    if raw in ("localhost", "metadata.google.internal", "metadata.google.internal.", "instance-data"):
+    if raw in (
+        "localhost",
+        "metadata.google.internal",
+        "metadata.google.internal.",
+        "instance-data",
+    ):
         return True
     if raw.endswith(".internal"):
         return True
     try:
         ip = ipaddress.ip_address(raw)
-        return ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_multicast or ip.is_unspecified
+        return (
+            ip.is_private
+            or ip.is_loopback
+            or ip.is_link_local
+            or ip.is_reserved
+            or ip.is_multicast
+            or ip.is_unspecified
+        )
     except ValueError:
         return False
+
 
 def is_allowed_external_url(url: str) -> tuple[bool, str]:
     try:
@@ -132,6 +322,7 @@ def is_allowed_external_url(url: str) -> tuple[bool, str]:
     except Exception:
         return False, "MALFORMED_URL"
 
+
 def fetch_deal_html(url: str) -> str:
     ok, reason = is_allowed_external_url(url)
     if not ok:
@@ -140,6 +331,7 @@ def fetch_deal_html(url: str) -> str:
     host = parsed.hostname or ""
     html_text, _ = _fetch_product_page(url, host)
     return html_text
+
 
 def extract_fields_from_html(html_text: str, base_url: str) -> dict[str, Any]:
     metadata = _extract_metadata(html_text, base_url)
@@ -162,7 +354,8 @@ def extract_fields_from_html(html_text: str, base_url: str) -> dict[str, Any]:
                 p = _decimal(m.group(1))
                 if p is not None:
                     fields["price_current"] = str(p)
-            except: pass
+            except:
+                pass
     list_price = _decimal(metadata.get("price_list"))
     if list_price is not None:
         fields["price_list"] = str(list_price)
@@ -173,7 +366,8 @@ def extract_fields_from_html(html_text: str, base_url: str) -> dict[str, Any]:
                 p2 = _decimal(m2.group(1))
                 if p2 is not None:
                     fields["price_list"] = str(p2)
-            except: pass
+            except:
+                pass
     img = metadata.get("image_url")
     if img:
         fields["image_source_url"] = _https_url(img, base_url)
@@ -181,8 +375,14 @@ def extract_fields_from_html(html_text: str, base_url: str) -> dict[str, Any]:
         m_img = re.search(r'<img[^>]+src="([^"]+)"', html_text, re.IGNORECASE)
         if m_img:
             fields["image_source_url"] = _https_url(m_img.group(1), base_url)
-    fields["category"] = _infer_category(fields.get("title",""), metadata.get("category"))
-    fields["attributes"] = _infer_attributes(fields.get("title",""), fields.get("description"), metadata.get("attributes") or [])
+    fields["category"] = _infer_category(
+        fields.get("title", ""), metadata.get("category")
+    )
+    fields["attributes"] = _infer_attributes(
+        fields.get("title", ""),
+        fields.get("description"),
+        metadata.get("attributes") or [],
+    )
     fields["availability"] = _availability(metadata.get("availability"))
     for k in ["brand"]:
         if metadata.get(k):
@@ -192,6 +392,7 @@ def extract_fields_from_html(html_text: str, base_url: str) -> dict[str, Any]:
         if p is not None:
             fields["price_current"] = str(p)
     return fields
+
 
 def run_external_extraction(html_text: str, url: str) -> dict[str, Any]:
     fields = extract_fields_from_html(html_text, url)
@@ -217,19 +418,29 @@ def run_external_extraction(html_text: str, url: str) -> dict[str, Any]:
         "overall": overall,
     }
 
+
 def get_or_create_external_merchant(db, domain: str):
     try:
         from features.deals.backend.models import Merchant
+
         existing = None
         try:
             if hasattr(db, "get"):
-                existing = db.get(Merchant, domain.split(".")[0] if "." in domain else domain)
+                existing = db.get(
+                    Merchant, domain.split(".")[0] if "." in domain else domain
+                )
         except Exception:
             existing = None
         if existing is None:
             try:
                 import sqlalchemy as sa
-                existing = db.scalar(sa.select(Merchant).where(Merchant.id == (domain.split(".")[0] if "." in domain else domain)))
+
+                existing = db.scalar(
+                    sa.select(Merchant).where(
+                        Merchant.id
+                        == (domain.split(".")[0] if "." in domain else domain)
+                    )
+                )
             except Exception:
                 existing = None
         if existing:
@@ -238,15 +449,26 @@ def get_or_create_external_merchant(db, domain: str):
         pass
     try:
         from features.deals.backend.models import Merchant
+
         mid = domain.split(".")[0] if domain.count(".") >= 1 else domain
         # handle www.example.com -> example
-        if domain.startswith("www.") :
+        if domain.startswith("www."):
             mid = domain.split(".")[1]
         elif "." in domain:
             mid = domain.split(".")[0]
-        merchant = Merchant(id=mid, name=domain, domain=domain, url_patterns=[f"^https://(www[.])?{re.escape(domain)}/.+"], trust_tier="known", enabled=True)
+        merchant = Merchant(
+            id=mid,
+            name=domain,
+            domain=domain,
+            url_patterns=[f"^https://(www[.])?{re.escape(domain)}/.+"],
+            trust_tier="known",
+            enabled=True,
+        )
     except Exception:
-        class _M: pass
+
+        class _M:
+            pass
+
         merchant = _M()
         merchant.id = domain.split(".")[0]
         merchant.domain = domain
@@ -258,9 +480,13 @@ def get_or_create_external_merchant(db, domain: str):
         pass
     return merchant
 
+
 # --- Existing extraction helpers ---
 
-def extract_deal_page(canonical_url: str, merchant_domain: str, *, page_html: str | None = None) -> dict[str, Any]:
+
+def extract_deal_page(
+    canonical_url: str, merchant_domain: str, *, page_html: str | None = None
+) -> dict[str, Any]:
     """Extract reviewable deal fields from structured merchant-page metadata.
 
     Network failures and merchant bot protection are normal. In that case the
@@ -290,7 +516,11 @@ def extract_deal_page(canonical_url: str, merchant_domain: str, *, page_html: st
     description = _clean_text(metadata.get("description")) or None
     price_current = _decimal(metadata.get("price_current"))
     price_list = _decimal(metadata.get("price_list"))
-    if price_list is not None and price_current is not None and price_list <= price_current:
+    if (
+        price_list is not None
+        and price_current is not None
+        and price_list <= price_current
+    ):
         price_list = None
     category = _infer_category(title, _clean_text(metadata.get("category")))
     attributes = _infer_attributes(title, description, metadata.get("attributes") or [])
@@ -313,11 +543,20 @@ def extract_deal_page(canonical_url: str, merchant_domain: str, *, page_html: st
         field_confidence["price.list"] = 0.8
 
     evidence: dict[str, Any] = {}
-    evidence["title"] = {"source": "page" if metadata.get("title") else "url", "snippet": title}
+    evidence["title"] = {
+        "source": "page" if metadata.get("title") else "url",
+        "snippet": title,
+    }
     if price_current is not None:
-        evidence["price.current"] = {"source": "page", "snippet": f"${price_current:.2f}"}
+        evidence["price.current"] = {
+            "source": "page",
+            "snippet": f"${price_current:.2f}",
+        }
     if metadata.get("category"):
-        evidence["category"] = {"source": "page", "snippet": str(metadata.get("category"))[:200]}
+        evidence["category"] = {
+            "source": "page",
+            "snippet": str(metadata.get("category"))[:200],
+        }
 
     overall = min(0.99, title_confidence, price_confidence)
 
@@ -335,8 +574,13 @@ def extract_deal_page(canonical_url: str, merchant_domain: str, *, page_html: st
         "evidence": evidence,
         "overall": overall,
         "latency_ms": round((time.monotonic() - started) * 1000),
-        "raw_output": {"source_url": final_url, "metadata": metadata, "fetch_error": fetch_error},
+        "raw_output": {
+            "source_url": final_url,
+            "metadata": metadata,
+            "fetch_error": fetch_error,
+        },
     }
+
 
 class _ProductHTMLParser(HTMLParser):
     def __init__(self):
@@ -354,7 +598,12 @@ class _ProductHTMLParser(HTMLParser):
         if tag == "title":
             self._in_title = True
         elif tag == "meta":
-            key = attrs_dict.get("property") or attrs_dict.get("name") or attrs_dict.get("itemprop") or ""
+            key = (
+                attrs_dict.get("property")
+                or attrs_dict.get("name")
+                or attrs_dict.get("itemprop")
+                or ""
+            )
             content = attrs_dict.get("content") or ""
             if key and content:
                 self.meta[key.lower()] = content
@@ -381,6 +630,7 @@ class _ProductHTMLParser(HTMLParser):
         if self._in_script:
             self._script_buf += data
 
+
 def _extract_metadata(page_html: str, page_url: str) -> dict[str, Any]:
     parser = _ProductHTMLParser()
     try:
@@ -393,13 +643,21 @@ def _extract_metadata(page_html: str, page_url: str) -> dict[str, Any]:
         metadata["title"] = og_title.strip()
     elif parser.title.strip():
         metadata["title"] = parser.title.strip()
-    desc = parser.meta.get("og:description") or parser.meta.get("description") or parser.meta.get("twitter:description")
+    desc = (
+        parser.meta.get("og:description")
+        or parser.meta.get("description")
+        or parser.meta.get("twitter:description")
+    )
     if desc:
         metadata["description"] = desc.strip()
     img = parser.meta.get("og:image") or parser.meta.get("twitter:image")
     if img:
         metadata["image_url"] = urljoin(page_url, img.strip())
-    price_meta = parser.meta.get("og:price:amount") or parser.meta.get("product:price:amount") or parser.meta.get("og:price")
+    price_meta = (
+        parser.meta.get("og:price:amount")
+        or parser.meta.get("product:price:amount")
+        or parser.meta.get("og:price")
+    )
     if price_meta:
         metadata["price_current"] = price_meta.strip()
     product = _find_product_json_ld(parser.scripts)
@@ -420,6 +678,7 @@ def _extract_metadata(page_html: str, page_url: str) -> dict[str, Any]:
             metadata["price_list"] = m2.group(1)
     return metadata
 
+
 def _find_product_json_ld(scripts: list[str]) -> dict[str, Any] | None:
     for script in scripts:
         try:
@@ -430,11 +689,14 @@ def _find_product_json_ld(scripts: list[str]) -> dict[str, Any] | None:
             types = item.get("@type")
             if isinstance(types, str):
                 types = [types]
-            if isinstance(types, list) and any(isinstance(t, str) and t.lower() == "product" for t in types):
+            if isinstance(types, list) and any(
+                isinstance(t, str) and t.lower() == "product" for t in types
+            ):
                 return item
         if isinstance(data, dict) and data.get("@type") == "Product":
             return data
     return None
+
 
 def _walk_json(value: Any) -> Iterable[dict[str, Any]]:
     if isinstance(value, dict):
@@ -444,6 +706,7 @@ def _walk_json(value: Any) -> Iterable[dict[str, Any]]:
     elif isinstance(value, list):
         for child in value:
             yield from _walk_json(child)
+
 
 def _metadata_from_product(product: dict[str, Any]) -> dict[str, Any]:
     meta: dict[str, Any] = {}
@@ -494,20 +757,34 @@ def _metadata_from_product(product: dict[str, Any]) -> dict[str, Any]:
         meta["description"] = desc
     return meta
 
+
 class _MerchantRedirectHandler(urllib.request.HTTPRedirectHandler):
     def __init__(self, merchant_domain: str):
         self.merchant_domain = merchant_domain
+
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         parsed = urlparse(newurl)
         host = parsed.hostname or ""
-        if host and self.merchant_domain not in host and host not in self.merchant_domain:
+        if (
+            host
+            and self.merchant_domain not in host
+            and host not in self.merchant_domain
+        ):
             if self.merchant_domain and self.merchant_domain not in host:
                 raise ValueError("Merchant redirect left the approved domain")
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
+
 def _fetch_product_page(url: str, merchant_domain: str) -> tuple[str, str]:
     _validate_fetch_url(url, merchant_domain)
-    request = urllib.request.Request(url, headers={"User-Agent": _USER_AGENT, "Accept": "text/html,application/xhtml+xml", "Accept-Language": "en-US,en;q=0.9"})
+    request = urllib.request.Request(
+        url,
+        headers={
+            "User-Agent": _USER_AGENT,
+            "Accept": "text/html,application/xhtml+xml",
+            "Accept-Language": "en-US,en;q=0.9",
+        },
+    )
     opener = urllib.request.build_opener(_MerchantRedirectHandler(merchant_domain))
     response = opener.open(request, timeout=_FETCH_TIMEOUT_SECONDS)
     final_url = response.geturl()
@@ -518,6 +795,7 @@ def _fetch_product_page(url: str, merchant_domain: str) -> tuple[str, str]:
     except Exception:
         return raw.decode("utf-8", errors="replace"), final_url
 
+
 def _validate_fetch_url(url: str, merchant_domain: str) -> None:
     parsed = urlparse(url)
     if parsed.scheme != "https":
@@ -527,6 +805,7 @@ def _validate_fetch_url(url: str, merchant_domain: str) -> None:
         raise ValueError("Malformed URL")
     if is_private_host(host):
         raise ValueError("Blocked private host")
+
 
 def _infer_category(title: str, declared_category: str | None) -> str:
     if declared_category and declared_category.strip():
@@ -539,16 +818,81 @@ def _infer_category(title: str, declared_category: str | None) -> str:
                     for needle in needles:
                         if needle.strip().lower() in candidate.lower():
                             return category
+                # If declared category is explicit, keep it – it will become custom.* via sync_taxonomy
                 return candidate
         return cat
     lowered = f" {title.lower()} "
     for needles, category in _CATEGORY_HINTS:
         for needle in needles:
-            if needle.lower() in lowered:
+            if needle.strip().lower() in lowered:
                 return category
+    # Fallback: derive a meaningful category from the title itself so new categories
+    # like multivitamin are added to the taxonomy instead of defaulting to electronics.
+    # This is the fix for "multivitamin shows as electronics".
+    fallback = _fallback_category_from_title(title)
+    if fallback:
+        return fallback
     return "Books" if "book" in lowered else "electronics.tv"
 
-def _infer_attributes(title: str, description: str | None, structured_attributes: Iterable[Any]) -> list[str]:
+
+def _fallback_category_from_title(title: str) -> str | None:
+    """Guess a category phrase from a deal title when no hint matches.
+
+    Example: "Nature Made Multivitamin 100 tablets" -> "Multivitamin"
+    Returns a short human label (1-2 words) that will be normalized to custom.*
+    via taxonomy_registry.category_slug_for.
+    """
+    if not title:
+        return None
+    # Extract alphabetic words >=3 chars
+    words = re.findall(r"[a-zA-Z]{3,}", title)
+    if not words:
+        return None
+    lowered_words = [w.lower() for w in words]
+    # Filter generic stopwords
+    filtered = [
+        w for w in lowered_words if w.lower() not in _GENERIC_CATEGORY_STOPWORDS
+    ]
+    if not filtered:
+        filtered = lowered_words
+    # Prefer last meaningful words (product type is usually at end)
+    # e.g. "Nature Made Multivitamin" -> multivitamin
+    # Take up to 2 words from the end that look like a category
+    if len(filtered) >= 2:
+        # If last word is a good category candidate, use it alone when it's specific
+        last = filtered[-1]
+        # common product-type suffixes that work better as single
+        single_ok = {
+            "multivitamin",
+            "vitamin",
+            "supplement",
+            "protein",
+            "probiotic",
+            "collagen",
+            "tea",
+            "coffee",
+            "chocolate",
+            "snack",
+            "oil",
+            "powder",
+            "gummies",
+            "capsules",
+        }
+        if last in single_ok or len(last) >= 5:
+            return last.title()
+        # Otherwise try two-word phrase from end
+        candidate = f"{filtered[-2]} {filtered[-1]}"
+        if len(candidate) <= 30:
+            return candidate.title()
+        return last.title()
+    elif filtered:
+        return filtered[-1].title()
+    return None
+
+
+def _infer_attributes(
+    title: str, description: str | None, structured_attributes: Iterable[Any]
+) -> list[str]:
     found: list[str] = []
     for attr in structured_attributes:
         if isinstance(attr, str) and attr:
@@ -561,7 +905,9 @@ def _infer_attributes(title: str, description: str | None, structured_attributes
             norm = phrase.replace(" ", "-") if phrase == "eco friendly" else phrase
             if norm not in found:
                 found.append(norm)
-    for m in re.finditer(r"\b(\d{2,3})\s*(?:-|\s)?inch(?:es)?\b|\b(\d{2,3})[\"”]", text):
+    for m in re.finditer(
+        r"\b(\d{2,3})\s*(?:-|\s)?inch(?:es)?\b|\b(\d{2,3})[\"”]", text
+    ):
         size = m.group(1) or m.group(2)
         if size:
             val = f"{size}-inch"
@@ -573,6 +919,7 @@ def _infer_attributes(title: str, description: str | None, structured_attributes
             unique.append(item)
     return unique[:20]
 
+
 def _availability(value: Any) -> str:
     if not value:
         return "unknown"
@@ -582,6 +929,7 @@ def _availability(value: Any) -> str:
     if "instock" in lowered or "in_stock" in lowered or "available" in lowered:
         return "in_stock"
     return "unknown"
+
 
 def _decimal(value: Any) -> Decimal | None:
     if value is None or value == "":
@@ -598,6 +946,7 @@ def _decimal(value: Any) -> Decimal | None:
     except (InvalidOperation, ValueError, AttributeError):
         return None
 
+
 def _clean_text(value: Any) -> str:
     if not value:
         return ""
@@ -607,10 +956,12 @@ def _clean_text(value: Any) -> str:
     s = " ".join(s.split())
     return s[:2000]
 
+
 def _title_from_url(url: str) -> str:
     parsed = urlparse(url)
     parts = [p for p in parsed.path.split("/") if p]
     ignore = frozenset({"gp", "products", "site", "product", "p", "ip", "dp"})
+
     def useful(part: str) -> bool:
         lowered = part.lower()
         if lowered in ignore:
@@ -620,6 +971,7 @@ def _title_from_url(url: str) -> str:
         if not re.search(r"[a-z]", lowered):
             return False
         return True
+
     candidates = [p for p in parts if useful(p)]
     if candidates:
         candidate = candidates[-1]
@@ -629,6 +981,7 @@ def _title_from_url(url: str) -> str:
             return cleaned[:300]
     host = parsed.hostname or "deal"
     return host.title()
+
 
 def _https_url(value: Any, base_url: str) -> str | None:
     if not value:

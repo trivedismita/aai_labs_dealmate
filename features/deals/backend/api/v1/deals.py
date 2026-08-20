@@ -520,7 +520,17 @@ def _apply_extraction(db: Session, deal: Deal) -> None:
     deal.title = fallback_title
     deal.price_current = Decimal("0.00")
     deal.price_list = None
-    deal.category_slug = "electronics.tv"
+    # Derive category from title so multivitamin etc don't become electronics
+    try:
+        from features.deals.backend.service import _infer_category
+        from features.deals.backend.taxonomy_registry import sync_taxonomy as _sync_tax
+
+        guessed = _infer_category(fallback_title, None)
+        # sync to ensure custom category exists
+        resolved_cat, _ = _sync_tax(db, guessed, [])
+        deal.category_slug = resolved_cat or guessed or "electronics.tv"
+    except Exception:
+        deal.category_slug = "electronics.tv"
     deal.brand_slug = None
     deal.attributes = []
     deal.availability = "unknown"

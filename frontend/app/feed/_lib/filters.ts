@@ -12,14 +12,23 @@ export function applyFilters(deals: DealUI[], filters: Filters): DealUI[] {
   let out = deals.filter((d) => !d.isHidden);
 
   if (filters.q.trim()) {
-    const q = filters.q.trim().toLowerCase();
-    out = out.filter(
-      (d) =>
-        d.title.toLowerCase().includes(q) ||
-        d.merchantName.toLowerCase().includes(q) ||
-        d.category.toLowerCase().includes(q) ||
-        d.attributes.some((a) => a.toLowerCase().includes(q)),
-    );
+    const keywords = filters.q
+      .trim()
+      .toLowerCase()
+      .split(/\s+/)
+      .filter(Boolean);
+    if (keywords.length > 0) {
+      out = out.filter((d) => {
+        const haystack = `${d.title} ${d.merchantName} ${d.category} ${d.attributes.join(" ")}`.toLowerCase();
+        // For deal name keyword search, require all keywords in title OR overall haystack
+        // Primary: check title contains all keywords (spec: name of the deals)
+        const titleLower = d.title.toLowerCase();
+        const allInTitle = keywords.every((kw) => titleLower.includes(kw));
+        if (allInTitle) return true;
+        // Fallback: all keywords somewhere in combined fields (merchant/category/attributes)
+        return keywords.every((kw) => haystack.includes(kw));
+      });
+    }
   }
   if (filters.categories.length) {
     // Entries match a whole subtree, not one exact slug. Ingestion frequently

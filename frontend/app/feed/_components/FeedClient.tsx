@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { DealUI, FeedTab, Personalization, SortBy, SimilarUser, TaxonomyCategory } from "../_lib/types";
 import { fetchFeedFromApi, fetchSavedDeals, recordEvents, fetchSimilarUsers, fetchCollabDeals, fetchTaxonomy } from "../_lib/api";
 import { timeGreeting, mapCanonicalToDealUI } from "../_lib/mappers";
@@ -43,6 +43,9 @@ export function FeedClient({
   const [sortBy, setSortBy] = useState<SortBy>("relevance");
   // "" is "All categories". Holds a top-level slug such as "electronics".
   const [category, setCategory] = useState("");
+  // Search by deal name keywords — only active on For You tab, debounced backend fetch
+  const [searchQuery, setSearchQuery] = useState("");
+  const [isSearching, setIsSearching] = useState(false);
   // Labels for the dropdown. Empty until GET /v1/taxonomy answers, and stays
   // empty if it never does — options fall back to slug-derived labels.
   const [taxonomy, setTaxonomy] = useState<TaxonomyCategory[]>([]);
@@ -83,7 +86,10 @@ export function FeedClient({
     if (!cursor || loadingMore) return;
     setLoadingMore(true);
     try {
-      const next = await fetchFeedFromApi({ cursor });
+      const next = await fetchFeedFromApi({
+        cursor,
+        q: tab === "for_you" ? searchQuery : undefined,
+      });
       if (next) {
         const overrides = getSavedOverrides();
         const mapped = next.deals.map(mapCanonicalToDealUI).map((d) => ({
@@ -104,7 +110,7 @@ export function FeedClient({
     } finally {
       setLoadingMore(false);
     }
-  }, [cursor, loadingMore]);
+  }, [cursor, loadingMore, tab, searchQuery]);
 
   // Keep client state in sync when SSR props change (e.g. after router.refresh() / navigation)
   useEffect(() => {
@@ -176,6 +182,62 @@ export function FeedClient({
       cancelled = true;
     };
   }, []);
+
+  // Debounced backend search on For You tab — keyword search by deal name.
+  // Client-side filter via applyFilters gives instant feedback, but backend
+  // search ensures deals beyond the loaded page are searchable.
+  useEffect(() => {
+    if (tab !== "for_you") return;
+    const trimmed = searchQuery.trim();
+
+    if (!trimmed) return;
+
+    const handler = setTimeout(() => {
+      void (async () => {
+        setIsSearching(true);
+        try {
+          const apiFeed = await fetchFeedFromApi({ q: trimmed, limit: 50 });
+          if (apiFeed) {
+            const overrides = getSavedOverrides();
+            setDeals(
+              apiFeed.deals.map(mapCanonicalToDealUI).map((d) => ({
+                ...d,
+                isSaved: overrides[d.id] ?? d.isSaved,
+              })),
+            );
+            setCursor(apiFeed.next_cursor ?? null);
+          }
+        } finally {
+          setIsSearching(false);
+        }
+      })();
+    }, 350);
+
+    return () => clearTimeout(handler);
+  }, [searchQuery, tab]);
+
+  // When clearing search, restore full feed (separate effect to avoid
+  // setState directly in the search effect body)
+  const prevSearchRef = useRef("");
+  useEffect(() => {
+    const prev = prevSearchRef.current;
+    prevSearchRef.current = searchQuery;
+    if (prev.trim() && !searchQuery.trim() && tab === "for_you") {
+      void (async () => {
+        const apiFeed = await fetchFeedFromApi({ limit: 24 });
+        if (apiFeed) {
+          const overrides = getSavedOverrides();
+          setDeals(
+            apiFeed.deals.map(mapCanonicalToDealUI).map((d) => ({
+              ...d,
+              isSaved: overrides[d.id] ?? d.isSaved,
+            })),
+          );
+          setCursor(apiFeed.next_cursor ?? null);
+        }
+      })();
+    }
+  }, [searchQuery, tab]);
 
   async function refreshAlertsCount() {
     try {
@@ -264,10 +326,11 @@ export function FeedClient({
     () =>
       applyFilters(tabDeals, {
         ...DEFAULT_FILTERS,
+        q: tab === "for_you" ? searchQuery : "",
         sortBy,
         categories: activeCategory ? [activeCategory] : [],
       }),
-    [tabDeals, sortBy, activeCategory],
+    [tabDeals, sortBy, activeCategory, searchQuery, tab],
   );
 
   const counts = useMemo(
@@ -302,7 +365,7 @@ export function FeedClient({
 
       {currentNeedsOnboarding && <OnboardingBanner onAction={() => router.push("/onboarding")} />}
 
-      {/* Filter bar below hero – now includes Alerts with red dot */}
+      {/* Filter bar below hero – includes search box on For You (right side) */}
       <ForYouTabs
         active={tab}
         counts={counts}
@@ -310,7 +373,11 @@ export function FeedClient({
         sortBy={sortBy}
         categories={categories}
         category={activeCategory}
+        searchQuery={searchQuery}
+        onSearchChange={setSearchQuery}
         onTabChange={(t) => {
+          // Clear search when leaving For You so other tabs aren't affected
+          if (t !== "for_you" && searchQuery) setSearchQuery("");
           setTab(t);
           if (t === "alerts") void refreshAlertsCount();
         }}
@@ -364,7 +431,26 @@ export function FeedClient({
           )}
         </>
       ) : visible.length === 0 ? (
-        <EmptyState onAction={activeCategory ? () => setCategory("") : undefined} />
+        searchQuery.trim() ? (
+          <div className="glass flex flex-col items-center gap-3 rounded-2xl px-6 py-16 text-center">
+            <span className="text-4xl" aria-hidden="true">🔍</span>
+            <p className="font-display text-lg font-semibold text-ink">No deals found for “{searchQuery.trim()}”</p>
+            <p className="max-w-sm text-sm text-ink-secondary">
+              Try a different keyword or check for typos. Search looks at deal names.
+            </p>
+            <button
+              onClick={() => {
+                setSearchQuery("");
+                setCategory("");
+              }}
+              className="mt-1 rounded-full bg-fb px-4 py-2 text-[13px] font-semibold text-white hover:bg-fb-hover"
+            >
+              Clear search
+            </button>
+          </div>
+        ) : (
+          <EmptyState onAction={activeCategory ? () => setCategory("") : undefined} />
+        )
       ) : (
         <>
           {currentPersonalization === "fallback_popular" && !currentNeedsOnboarding && (
@@ -377,15 +463,18 @@ export function FeedClient({
               Boosted with <span className="font-semibold text-ink">people like you</span> · {similarUsers?.length ?? 0} similar users, {collabDealIds?.size ?? 0} collab candidates
             </p>
           )}
+          {isSearching && tab === "for_you" && (
+            <p className="mb-4 text-[13px] text-ink-tertiary animate-pulse">Searching deals for “{searchQuery.trim()}”...</p>
+          )}
           <DealsGrid deals={visible} onSave={handleSave} onOpen={handleOpen} />
           {tab === "for_you" && cursor && (
             <div className="mt-6 flex justify-center">
               <button
                 onClick={() => void loadMore()}
-                disabled={loadingMore}
+                disabled={loadingMore || isSearching}
                 className="rounded-full border border-border bg-white px-6 py-2.5 text-sm font-semibold text-ink hover:border-fb/40 disabled:opacity-60"
               >
-                {loadingMore ? "Loading…" : "Show more deals"}
+                {loadingMore ? "Loading…" : searchQuery.trim() ? "Show more results" : "Show more deals"}
               </button>
             </div>
           )}

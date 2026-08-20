@@ -236,6 +236,7 @@ def load_feed(
     user: UserModel | None,
     limit: int,
     cursor: str | None,
+    q: str | None = None,
 ) -> FeedResponse:
     """Rank and page the published feed for `user` (or anonymously).
 
@@ -259,6 +260,21 @@ def load_feed(
 
     def _not_expired():
         return sa.or_(DealModel.expires_at.is_(None), DealModel.expires_at > now)
+
+    # --- Search by deal name keywords (§ search feature) ---
+    search_term = q.strip() if q and q.strip() else None
+    search_keywords = search_term.split() if search_term else []
+
+    def _apply_search_filter(base_query):
+        if search_keywords:
+            # Support multiple keywords: each word must appear in title (AND logic)
+            # e.g. "Sony TV" => title ilike %Sony% AND title ilike %TV%
+            for kw in search_keywords:
+                # Basic escaping of % and _ wildcards to prevent unintended patterns
+                safe_kw = kw.replace("%", r"\%").replace("_", r"\_")
+                pattern = f"%{safe_kw}%"
+                base_query = base_query.where(DealModel.title.ilike(pattern))
+        return base_query
 
     if use_vector:
         assert taste is not None
@@ -287,6 +303,8 @@ def load_feed(
             .where(DealModel.status == "published", _not_expired())
             .order_by(DealModel.published_at.desc().nullslast())
         )
+
+    query = _apply_search_filter(query)
 
     # The candidate set has to be at least as large as the page being asked
     # for, or the cap silently truncates the answer. PR #25 raised the API's
@@ -335,21 +353,31 @@ def load_feed(
             collab_deals_raw = []
             boost_map = {}
 
-    # The candidate set is capped at MAX_CANDIDATES, so a favourite, an alert
-    # match, or a neighbour's pick sitting past that cut would never be ranked
-    # at all. Topping up by id is what makes placement a guarantee rather than a
-    # tendency — without it the promise holds only while the corpus is smaller
-    # than the cap.
-    collab_ids = set(boost_map) - hidden
-    missing = (pinned_ids | alert_ids | collab_ids) - {
-        deal.deal_id for deal, _, _ in candidates
-    }
-    if missing:
-        candidates.extend(
-            _load_by_ids(
-                db, missing, taste.taste_vector if use_vector and taste else None
+    # When searching, only title-matching deals matter — we don't rescue
+    # favourites/alerts/collab beyond the cap because they'd bypass the search
+    # filter and pollute keyword results.
+    if search_term:
+        # Clear placement sets so tier logic also falls through to ranked only
+        pinned_ids = set()
+        alert_ids = set()
+        collab_ids: set[uuid.UUID] = set()
+        missing: set[uuid.UUID] = set()
+    else:
+        # The candidate set is capped at MAX_CANDIDATES, so a favourite, an alert
+        # match, or a neighbour's pick sitting past that cut would never be ranked
+        # at all. Topping up by id is what makes placement a guarantee rather than a
+        # tendency — without it the promise holds only while the corpus is smaller
+        # than the cap.
+        collab_ids = set(boost_map) - hidden
+        missing = (pinned_ids | alert_ids | collab_ids) - {
+            deal.deal_id for deal, _, _ in candidates
+        }
+        if missing:
+            candidates.extend(
+                _load_by_ids(
+                    db, missing, taste.taste_vector if use_vector and taste else None
+                )
             )
-        )
 
     if personalized:
         assert taste is not None
@@ -374,6 +402,9 @@ def load_feed(
             return _engagement(row[0]) + boost_map.get(row[0].deal_id, 0.0)
 
     def _tier(deal_id: uuid.UUID) -> int:
+        if search_term:
+            # Search overrides placement — keyword relevance is the ranking
+            return TIER_RANKED
         if deal_id in pinned_ids:
             return TIER_SAVED
         if deal_id in alert_ids:

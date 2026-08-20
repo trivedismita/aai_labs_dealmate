@@ -783,6 +783,17 @@ paths:
           default: 1000
           title: Limit
         description: Page size. Max 1000 for demo — was 50.
+      - name: q
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            maxLength: 200
+          - type: 'null'
+          description: Keyword search on deal title (case-insensitive substring)
+          title: Q
+        description: Keyword search on deal title (case-insensitive substring)
       - name: dealmate_session
         in: cookie
         required: false

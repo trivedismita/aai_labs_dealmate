@@ -389,8 +389,9 @@ paths:
       tags:
       - taxonomy
       summary: Categories, attributes and brands
-      description: The shared vocabulary every surface validates against. Cache for an hour and revalidate
-        with the ETag; adding a value is non-breaking, removing or renaming one bumps `schema_version`.
+      description: The shared vocabulary every surface validates against. Revalidate with the ETag so
+        runtime additions appear promptly; adding a value is non-breaking, while removing or renaming
+        one bumps `schema_version`.
       operationId: get_taxonomy_v1_taxonomy_get
       responses:
         '200':
@@ -399,13 +400,212 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/TaxonomyResponse'
+  /v1/taxonomy/categories:
+    get:
+      tags:
+      - taxonomy
+      summary: List categories (DB-backed)
+      operationId: list_categories_v1_taxonomy_categories_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/CategoryOut'
+                title: Response List Categories V1 Taxonomy Categories Get
+    post:
+      tags:
+      - taxonomy
+      summary: Create a new category (adds to taxonomy, works local + prod)
+      operationId: create_category_v1_taxonomy_categories_post
+      parameters:
+      - name: X-CSRF-Token
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: X-Csrf-Token
+      - name: dealmate_session
+        in: cookie
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Dealmate Session
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateCategoryRequest'
+      responses:
+        '201':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CategoryOut'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /v1/taxonomy/categories/{slug}:
+    put:
+      tags:
+      - taxonomy
+      summary: Update category label / parent / enabled
+      operationId: update_category_v1_taxonomy_categories__slug__put
+      parameters:
+      - name: slug
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Slug
+      - name: X-CSRF-Token
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: X-Csrf-Token
+      - name: dealmate_session
+        in: cookie
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Dealmate Session
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateCategoryRequest'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CategoryOut'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+    delete:
+      tags:
+      - taxonomy
+      summary: Soft-delete category (enabled=False)
+      operationId: delete_category_v1_taxonomy_categories__slug__delete
+      parameters:
+      - name: slug
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Slug
+      - name: X-CSRF-Token
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: X-Csrf-Token
+      - name: dealmate_session
+        in: cookie
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Dealmate Session
+      responses:
+        '204':
+          description: Successful Response
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /v1/taxonomy/attributes:
+    get:
+      tags:
+      - taxonomy
+      summary: List attributes
+      operationId: list_attributes_v1_taxonomy_attributes_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/AttributeOut'
+                title: Response List Attributes V1 Taxonomy Attributes Get
+    post:
+      tags:
+      - taxonomy
+      summary: Create attribute
+      operationId: create_attribute_v1_taxonomy_attributes_post
+      parameters:
+      - name: X-CSRF-Token
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: X-Csrf-Token
+      - name: dealmate_session
+        in: cookie
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Dealmate Session
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateAttributeRequest'
+      responses:
+        '201':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AttributeOut'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
   /v1/merchants:
     get:
       tags:
       - taxonomy
       summary: Merchant allowlist
       description: The stores we accept submissions from. `url_patterns` is withheld — it is server-side
-        validation logic, not client data.
+        validation logic, not client data. DB is source of truth; seed is fallback.
       operationId: get_merchants_v1_merchants_get
       responses:
         '200':
@@ -2187,6 +2387,52 @@ components:
       - raw_nl_input
       - parsed
       title: CreateAlertRequest
+    CreateAttributeRequest:
+      properties:
+        slug:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Slug
+        label:
+          type: string
+          maxLength: 80
+          minLength: 1
+          title: Label
+        group:
+          anyOf:
+          - type: string
+            maxLength: 40
+          - type: 'null'
+          title: Group
+          default: discovered
+      type: object
+      required:
+      - label
+      title: CreateAttributeRequest
+    CreateCategoryRequest:
+      properties:
+        slug:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Slug
+          description: Optional, derived if missing
+        label:
+          type: string
+          maxLength: 80
+          minLength: 1
+          title: Label
+        parent_slug:
+          anyOf:
+          - type: string
+            maxLength: 80
+          - type: 'null'
+          title: Parent Slug
+      type: object
+      required:
+      - label
+      title: CreateCategoryRequest
     CreateUserRequest:
       properties:
         email:
@@ -3178,6 +3424,28 @@ components:
           default: true
       type: object
       title: UnsubscribeResponse
+    UpdateCategoryRequest:
+      properties:
+        label:
+          anyOf:
+          - type: string
+            maxLength: 80
+            minLength: 1
+          - type: 'null'
+          title: Label
+        parent_slug:
+          anyOf:
+          - type: string
+            maxLength: 80
+          - type: 'null'
+          title: Parent Slug
+        enabled:
+          anyOf:
+          - type: boolean
+          - type: 'null'
+          title: Enabled
+      type: object
+      title: UpdateCategoryRequest
     UpdateDigestPrefRequest:
       properties:
         opted_in:

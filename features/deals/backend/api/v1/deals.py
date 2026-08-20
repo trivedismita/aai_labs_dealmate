@@ -7,10 +7,10 @@ the corrections *are* the research output this product is built to produce
 (§4.5 — this becomes DealExtractionBench), the draft has to be a real row from
 the moment it is submitted, not from the moment it is published.
 
-Extraction is still a stub (§7): `EXTRACTION_STUB=1` means no model is called
-and the confidence scores are derived from the deal id. The stub is synchronous,
-so a submit returns `extracting` and the first poll flips it to `needs_review`,
-which is the state machine a real async extractor would drive.
+Extraction is synchronous for the local MVP: a submit returns `extracting`, and
+the first poll fetches the approved merchant page and reads JSON-LD/Open Graph
+metadata. Merchant bot protection falls back to URL-derived fields with low
+confidence so the review UI never shows an unrelated fixture product.
 """
 
 from __future__ import annotations
@@ -20,6 +20,7 @@ import uuid
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
 from typing import Annotated, Any
+from urllib.parse import urlparse
 
 import sqlalchemy as sa
 from fastapi import APIRouter, Depends, Header, HTTPException, Response, status
@@ -34,14 +35,23 @@ from features.auth.backend.session import (
     SessionContext,
     check_csrf,
 )
-from features.deals.backend.models import CorrectionEvent, Deal, ExtractionRun, Merchant
+from features.deals.backend.models import (
+    Brand,
+    CorrectionEvent,
+    Deal,
+    ExtractionRun,
+    Merchant,
+)
 from features.deals.backend.service import (
     canonicalize_url,
+    extract_deal_page,
     fingerprint_for,
-    run_extraction_stub,
+    is_allowed_external_url,
+    is_private_host,
 )
 from features.deals.backend.taxonomy import CATEGORY_SLUGS
 from features.deals.backend.taxonomy import MERCHANTS as MERCHANT_SEED
+from features.deals.backend.taxonomy_registry import sync_taxonomy
 from features.feed.backend.models import UserDealState
 from features.profile.backend.embedding import embed_deal
 
@@ -55,11 +65,11 @@ router = APIRouter(prefix="/v1/deals", tags=["deals"])
 #: is reachable without a session.
 _IDEMPOTENCY: dict[str, uuid.UUID] = {}
 
-EXTRACTION_MODEL = "extraction-stub"
-EXTRACTION_MODEL_VERSION = "v0"
+EXTRACTION_MODEL = "page-metadata"
+EXTRACTION_MODEL_VERSION = "v1"
 
 #: Editable in the review UI. Everything else is derived or internal.
-EDITABLE_FIELDS = ["title", "price.current", "price.list", "category"]
+EDITABLE_FIELDS = ["title", "price.current", "price.list", "category", "attributes"]
 #: §6.3: publish must echo these back, so a misread merchant or price cannot be
 #: published by clicking through.
 CRITICAL_FIELDS = ["merchant.id", "price.current", "price.currency"]
@@ -105,14 +115,81 @@ def match_allowlist(db: Session, url: str) -> str | None:
     return None
 
 
+def get_or_create_external_merchant(db: Session, host: str) -> Merchant:
+    """Create a merchant row for an external host, or return the existing one."""
+    domain = host.lower().strip()
+    if domain.startswith("www."):
+        domain = domain[4:]
+    merchant_id = domain.split(".")[0] if "." in domain else domain
+    merchant_id = re.sub(r"[^a-z0-9-]", "-", merchant_id).strip("-") or "external"
+    try:
+        existing = db.get(Merchant, merchant_id)
+        if existing is not None:
+            return existing
+        existing = db.scalar(sa.select(Merchant).where(Merchant.domain == domain))
+        if existing is not None:
+            return existing
+    except Exception:
+        pass
+    try:
+        merchant = Merchant(
+            id=merchant_id,
+            name=domain.title(),
+            domain=domain,
+            url_patterns=[f"^https://(www[.])?{re.escape(domain)}/.+"],
+            trust_tier="known",
+            enabled=True,
+        )
+        db.add(merchant)
+        db.flush()
+        return merchant
+    except Exception:
+        return Merchant(
+            id=merchant_id,
+            name=domain,
+            domain=domain,
+            url_patterns=[],
+            trust_tier="known",
+            enabled=True,
+        )
+
+
 @router.post("/validate-url")
 def validate_url(body: dict, db: Annotated[Session, Depends(get_session)]):
     url = (body.get("url") or "").strip()
     if not url:
         return {"valid": False, "reason": "Enter a deal URL"}
+    # Check private host first for correct reason
+    try:
+        parsed = urlparse(url)
+        host = parsed.hostname or ""
+        if host and is_private_host(host):
+            return {"valid": False, "reason": "BLOCKED_HOST"}
+    except Exception:
+        pass
     merchant_id = match_allowlist(db, url)
     if not merchant_id:
-        return {"valid": False, "reason": "Unsupported merchant"}
+        # Try external allowlist
+        ok, reason = is_allowed_external_url(url)
+        if ok:
+            # Derive merchant_id for external
+            try:
+                host = urlparse(url).hostname or "external"
+                if host.startswith("www."):
+                    host = host[4:]
+                merchant_id = host.split(".")[0] if "." in host else host
+                merchant_id = (
+                    re.sub(r"[^a-z0-9-]", "-", merchant_id.lower()).strip("-")
+                    or "external"
+                )
+            except Exception:
+                merchant_id = "external"
+        else:
+            if reason == "BLOCKED_HOST":
+                return {"valid": False, "reason": "BLOCKED_HOST"}
+            if reason == "MALFORMED_URL":
+                return {"valid": False, "reason": "MALFORMED_URL"}
+            return {"valid": False, "reason": "Unsupported merchant"}
     try:
         canonical = canonicalize_url(url)
     except ValueError:
@@ -144,9 +221,38 @@ def create_deal(
     if not url:
         raise _fail("VALIDATION_FAILED", "url required", 422)
 
+    # Check private host early
+    try:
+        host = urlparse(url).hostname or ""
+        if host and is_private_host(host):
+            raise _fail("VALIDATION_FAILED", "Blocked host", 422)
+    except HTTPException:
+        raise
+    except Exception:
+        pass
+
     merchant_id = match_allowlist(db, url)
     if not merchant_id:
-        raise _fail("VALIDATION_FAILED", "Unsupported merchant", 422)
+        ok, reason = is_allowed_external_url(url)
+        if ok:
+            host = urlparse(url).hostname or "external"
+            # Ensure external merchant exists
+            try:
+                merchant = get_or_create_external_merchant(db, host)
+                merchant_id = merchant.id
+            except Exception:
+                # Fallback to host-derived id
+                if host.startswith("www."):
+                    host = host[4:]
+                merchant_id = host.split(".")[0] if "." in host else host
+                merchant_id = (
+                    re.sub(r"[^a-z0-9-]", "-", merchant_id.lower()).strip("-")
+                    or "external"
+                )
+        else:
+            if reason == "BLOCKED_HOST":
+                raise _fail("VALIDATION_FAILED", "Blocked host", 422)
+            raise _fail("VALIDATION_FAILED", "Unsupported merchant", 422)
 
     try:
         canonical = canonicalize_url(url)
@@ -287,6 +393,96 @@ def get_deal(deal_id: uuid.UUID, db: Annotated[Session, Depends(get_session)]):
 
 
 def _apply_extraction(db: Session, deal: Deal) -> None:
+    # Try real extraction via page metadata; fallback to stub-like values on failure
+    try:
+        merchant_domain = deal.merchant_id
+        # Resolve actual domain from merchant table if possible
+        try:
+            m = db.get(Merchant, deal.merchant_id)
+            if m is not None:
+                merchant_domain = m.domain
+        except Exception:
+            pass
+        result = extract_deal_page(deal.canonical_url, merchant_domain)
+        # Sync taxonomy for discovered category/attributes
+        try:
+            resolved_cat, resolved_attrs = sync_taxonomy(
+                db, result.get("category"), result.get("attributes") or []
+            )
+            if resolved_cat:
+                result["category"] = resolved_cat
+            if resolved_attrs:
+                result["attributes"] = resolved_attrs
+        except Exception:
+            pass
+        # Use extracted fields
+        deal.title = result.get("title") or deal.title
+        # price handling
+        pc = result.get("price_current")
+        if isinstance(pc, Decimal):
+            deal.price_current = pc
+        elif pc is not None:
+            try:
+                deal.price_current = Decimal(str(pc))
+            except Exception:
+                pass
+        pl = result.get("price_list")
+        if isinstance(pl, Decimal):
+            deal.price_list = pl
+        elif pl is not None:
+            try:
+                deal.price_list = Decimal(str(pl))
+            except Exception:
+                deal.price_list = None
+        else:
+            deal.price_list = None
+        # category and attributes from extraction
+        if result.get("category"):
+            deal.category_slug = result["category"]
+        # attributes
+        if result.get("attributes") is not None:
+            deal.attributes = result["attributes"]
+        brand = result.get("brand")
+        if brand:
+            try:
+                bs = re.sub(r"[^a-z0-9]+", "-", brand.lower()).strip("-")
+                existing = db.get(Brand, bs)
+                # Always set slug, even if brand row doesn't exist yet (will be created via sync later)
+                deal.brand_slug = bs
+            except Exception:
+                deal.brand_slug = brand.lower()
+        availability = result.get("availability")
+        if availability:
+            deal.availability = availability
+        field_conf = result.get("field_confidence") or {}
+        ev = result.get("evidence") or {}
+        overall = result.get("overall")
+        # Create extraction run
+        run = ExtractionRun(
+            deal_id=deal.deal_id,
+            attempt_no=min(deal.retry_count + 1, 4),
+            model=EXTRACTION_MODEL,
+            model_version=EXTRACTION_MODEL_VERSION,
+            field_confidence=field_conf,
+            evidence=ev,
+            overall_confidence=overall,
+        )
+        db.add(run)
+        db.flush()
+        deal.extraction_run_id = run.run_id
+        deal.extracted_at = _now()
+        deal.field_confidence = field_conf
+        deal.evidence = ev
+        deal.overall_confidence = overall
+        deal.status = "needs_review"
+        deal.updated_at = _now()
+        _refresh_fingerprint(deal)
+        return
+    except Exception:
+        pass
+    # Fallback to old stub behavior if extraction fails
+    from features.deals.backend.service import run_extraction_stub
+
     stub = run_extraction_stub(str(deal.deal_id))
     run = ExtractionRun(
         deal_id=deal.deal_id,
@@ -300,13 +496,26 @@ def _apply_extraction(db: Session, deal: Deal) -> None:
     db.add(run)
     db.flush()
 
-    deal.title = 'LG C4 65" OLED evo 4K TV (OLED65C4PUA)'
-    deal.price_current = Decimal("1197.99")
-    deal.price_list = Decimal("2699.99")
-    deal.category_slug = "electronics.tv"
-    deal.brand_slug = "lg"
-    deal.attributes = ["oled", "65-inch", "4k"]
-    deal.availability = "in_stock"
+    # Fallback no longer returns a fixture product — derive from URL so every
+    # external URL extracts distinct, recognizable information.
+    fallback_title = _title_from(deal.product_key)
+    deal.title = fallback_title
+    deal.price_current = Decimal("0.00")
+    deal.price_list = None
+    # Derive category from title so multivitamin etc don't become electronics
+    try:
+        from features.deals.backend.service import _infer_category
+        from features.deals.backend.taxonomy_registry import sync_taxonomy as _sync_tax
+
+        guessed = _infer_category(fallback_title, None)
+        # sync to ensure custom category exists
+        resolved_cat, _ = _sync_tax(db, guessed, [])
+        deal.category_slug = resolved_cat or guessed or "electronics.tv"
+    except Exception:
+        deal.category_slug = "electronics.tv"
+    deal.brand_slug = None
+    deal.attributes = []
+    deal.availability = "unknown"
     deal.extraction_run_id = run.run_id
     deal.extracted_at = _now()
     deal.field_confidence = stub["field_confidence"]
@@ -356,7 +565,7 @@ def patch_deal(
     if if_unmodified_since and if_unmodified_since != rfc3339(deal.updated_at):
         raise _fail("STALE_WRITE", "Deal modified since If-Unmodified-Since", 409)
 
-    corrections = _collect_corrections(deal, body)
+    corrections = _collect_corrections(db, deal, body)
     for field_path, before, after in corrections:
         _apply_correction(deal, field_path, after)
         db.add(
@@ -391,7 +600,9 @@ def patch_deal(
     }
 
 
-def _collect_corrections(deal: Deal, body: dict) -> list[tuple[str, Any, Any]]:
+def _collect_corrections(
+    db: Session, deal: Deal, body: dict
+) -> list[tuple[str, Any, Any]]:
     """Diff the payload against the row. Only genuine changes are logged — a
     reviewer who reads a field and leaves it alone has not corrected anything,
     and counting that as a label would poison the dataset with noise."""
@@ -400,19 +611,70 @@ def _collect_corrections(deal: Deal, body: dict) -> list[tuple[str, Any, Any]]:
     if "title" in body:
         proposed.append(("title", deal.title, str(body["title"])[:300]))
     if "category" in body:
-        proposed.append(("category", deal.category_slug, str(body["category"])))
+        raw_cat = str(body["category"])
+        # Sync taxonomy to allow dynamic categories
+        try:
+            resolved, _ = sync_taxonomy(db, raw_cat, [])
+            raw_cat = resolved or raw_cat
+        except Exception:
+            pass
+        proposed.append(("category", deal.category_slug, raw_cat))
+    if "attributes" in body:
+        attrs = body.get("attributes")
+        if not isinstance(attrs, list):
+            raise _fail(
+                "VALIDATION_FAILED",
+                "attributes must be a list of at most 20 strings",
+                422,
+            )
+        if len(attrs) > 20:
+            raise _fail(
+                "VALIDATION_FAILED",
+                "attributes must be a list of at most 20 strings",
+                422,
+            )
+        if not all(isinstance(a, str) for a in attrs):
+            raise _fail(
+                "VALIDATION_FAILED",
+                "attributes must be a list of at most 20 strings",
+                422,
+            )
+        # Sync each attribute to taxonomy
+        try:
+            _, resolved_attrs = sync_taxonomy(db, None, attrs)
+            attrs = resolved_attrs
+        except Exception:
+            pass
+        proposed.append(("attributes", list(deal.attributes or []), attrs))
     price = body.get("price") or {}
     if "current" in price:
-        proposed.append(("price.current", _money(deal.price_current), _money(price["current"])))
+        proposed.append(
+            ("price.current", _money(deal.price_current), _money(price["current"]))
+        )
     if "list" in price:
         proposed.append(("price.list", _money(deal.price_list), _money(price["list"])))
 
-    changed = [(path, before, after) for path, before, after in proposed if before != after]
+    changed = [
+        (path, before, after) for path, before, after in proposed if before != after
+    ]
 
     for path, _, after in changed:
-        if path == "category" and after not in CATEGORY_SLUGS:
-            raise _fail("VALIDATION_FAILED", f"Unknown category slug: {after}", 422)
-        if path.startswith("price.") and after is not None and _to_decimal(after) is None:
+        if path == "category":
+            # No longer reject unknown slugs; sync already ensures existence, but keep validation for empty
+            if not after:
+                raise _fail("VALIDATION_FAILED", "Unknown category slug: empty", 422)
+        if path == "attributes":
+            if len(after) > 20:
+                raise _fail(
+                    "VALIDATION_FAILED",
+                    "attributes must be a list of at most 20 strings",
+                    422,
+                )
+        if (
+            path.startswith("price.")
+            and after is not None
+            and _to_decimal(after) is None
+        ):
             raise _fail("VALIDATION_FAILED", f"{path} is not a decimal", 422)
     return changed
 
@@ -422,6 +684,8 @@ def _apply_correction(deal: Deal, field_path: str, after: Any) -> None:
         deal.title = after
     elif field_path == "category":
         deal.category_slug = after
+    elif field_path == "attributes":
+        deal.attributes = after
     elif field_path == "price.current":
         deal.price_current = _to_decimal(after) or Decimal("0.00")
     elif field_path == "price.list":
@@ -460,6 +724,12 @@ def publish_deal(
             422,
         )
 
+    # Ensure category/attributes are persisted in taxonomy before publish
+    try:
+        sync_taxonomy(db, deal.category_slug, list(deal.attributes or []))
+    except Exception:
+        pass
+
     now = _now()
     deal.status = "published"
     deal.published_at = now
@@ -467,6 +737,9 @@ def publish_deal(
     deal.confirmed_critical = True
     deal.reviewed_by = user.id if user else None
     deal.reviewed_at = now
+    # If deal was submitted anonymously but published by authenticated user, attribute submission to publisher
+    if user is not None and deal.submitted_by_user_id is None:
+        deal.submitted_by_user_id = user.id
     # Embedded at publish, per the column comment — and at publish rather than
     # at submit because the reviewer's corrections are part of what the deal
     # means. Same space as the taste vectors, so `<=>` can compare them.
@@ -480,11 +753,127 @@ def publish_deal(
     )
     db.flush()
 
+    # --- Auto-save published deal for submitting/publishing user as first preferred ---
+    # Requirement: submit -> feed + saved as first preferred
+    # Use nested transaction (savepoint) so failure in side-effects does NOT rollback core publish fields
+    try:
+        if user is not None:
+            try:
+                with db.begin_nested():
+                    from features.feed.backend.models import (
+                        BehavioralEvent,
+                        UserDealState,
+                    )
+
+                    existing_state = db.get(UserDealState, (user.id, deal.deal_id))
+                    if existing_state is None:
+                        db.add(
+                            UserDealState(
+                                user_id=user.id,
+                                deal_id=deal.deal_id,
+                                saved=True,
+                                voted=False,
+                                hidden=False,
+                                opened_at=None,
+                                updated_at=now,
+                            )
+                        )
+                    else:
+                        existing_state.saved = True  # type: ignore
+                        existing_state.updated_at = now  # type: ignore
+
+                    # Record behavioral event for collab/vector
+                    try:
+                        db.add(
+                            BehavioralEvent(
+                                user_id=user.id,
+                                deal_id=deal.deal_id,
+                                action="save",
+                                client_event_id=f"publish-save-{deal.deal_id}",
+                                occurred_at=now,
+                                created_at=now,
+                            )
+                        )
+                    except Exception:
+                        pass
+
+                    # Merge category/attrs into taste profile for personalization
+                    try:
+                        from features.profile.backend.models import TasteProfile
+                        from features.profile.backend.embedding import (
+                            compute_explicit_vector,
+                            compute_taste_vector,
+                        )
+                        from backend.app.core.wire import utcnow
+
+                        profile = db.get(TasteProfile, user.id)
+                        if profile is not None:
+                            existing_cats = set(
+                                c.lower() for c in (profile.categories or [])
+                            )
+                            new_cat = (
+                                deal.category_slug.lower()
+                                if deal.category_slug
+                                else None
+                            )
+                            added = False
+                            if new_cat and new_cat not in existing_cats:
+                                profile.categories = list(profile.categories or []) + [
+                                    deal.category_slug
+                                ]  # type: ignore
+                                added = True
+                            existing_attrs = set(
+                                a.lower() for a in (profile.attributes or [])
+                            )
+                            for attr in deal.attributes or []:
+                                if attr.lower() not in existing_attrs:
+                                    profile.attributes = list(
+                                        profile.attributes or []
+                                    ) + [attr]  # type: ignore
+                                    existing_attrs.add(attr.lower())
+                                    added = True
+                            if added:
+                                explicit_vec = compute_explicit_vector(
+                                    list(profile.categories or []),
+                                    list(profile.attributes or []),
+                                    list(profile.brands or []),
+                                    list(profile.merchants or []),
+                                    str(profile.price_min)
+                                    if profile.price_min is not None
+                                    else None,
+                                    str(profile.price_max)
+                                    if profile.price_max is not None
+                                    else None,
+                                    profile.currency,
+                                    profile.budget_preference,
+                                )
+                                profile.explicit_vector = explicit_vec  # type: ignore
+                                profile.taste_vector = compute_taste_vector(
+                                    explicit_vec, None
+                                )  # type: ignore
+                                profile.updated_at = utcnow()  # type: ignore
+                                profile.version = (profile.version or 0) + 1  # type: ignore
+                    except Exception:
+                        # Taste merge is best-effort, don't break savepoint for it
+                        pass
+            except Exception:
+                # Side-effects failed, but core publish (status, embedding, reviewed_by etc) already flushed
+                # and remains – nested rollback only undid the savepoint
+                pass
+    except Exception:
+        # Never break publish – side-effects are best-effort
+        pass
+
     # §6.6: alerts are new_deals_only, so publish is the moment they can fire.
     from features.alerts.backend.matching import match_new_deal
 
     matched = match_new_deal(db, deal)
-    return {"deal_id": str(deal.deal_id), "status": "published", "alerts_matched": matched}
+    return {
+        "deal_id": str(deal.deal_id),
+        "status": "published",
+        "alerts_matched": matched,
+        "saved": True,
+    }
 
 
 @router.post("/{deal_id}/retry")
@@ -547,7 +936,10 @@ def _deal_payload(deal: Deal, merchant: Merchant) -> dict:
 
 def _refresh_fingerprint(deal: Deal) -> None:
     deal.fingerprint = fingerprint_for(
-        deal.canonical_url, deal.title, _money(deal.price_current) or "0.00", deal.merchant_id
+        deal.canonical_url,
+        deal.title,
+        _money(deal.price_current) or "0.00",
+        deal.merchant_id,
     )
 
 

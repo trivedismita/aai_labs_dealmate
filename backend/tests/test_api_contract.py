@@ -44,6 +44,12 @@ EXPECTED_OPERATIONS = {
     ("get", "/v1/users/me/similar"),
     # §6.2 Taxonomy and merchants
     ("get", "/v1/taxonomy"),
+    ("get", "/v1/taxonomy/categories"),
+    ("post", "/v1/taxonomy/categories"),
+    ("put", "/v1/taxonomy/categories/{slug}"),
+    ("delete", "/v1/taxonomy/categories/{slug}"),
+    ("get", "/v1/taxonomy/attributes"),
+    ("post", "/v1/taxonomy/attributes"),
     ("get", "/v1/merchants"),
     # §6.3 Deals
     ("post", "/v1/deals/validate-url"),
@@ -298,10 +304,16 @@ def test_taxonomy_serves_the_seed_and_is_cacheable():
     assert response.headers["ETag"]
 
     body = response.json()
-    assert body["version"] == seed.TAXONOMY_VERSION
-    assert len(body["categories"]) == len(seed.CATEGORIES)
-    assert len(body["attributes"]) == len(seed.ATTRIBUTES)
-    assert len(body["brands"]) == len(seed.BRANDS)
+    # Version bumps when dynamic categories/attributes are discovered via deals/alerts CRUD (custom.*),
+    # so allow >= seed version and >= seed counts.
+    assert body["version"] >= seed.TAXONOMY_VERSION
+    assert len(body["categories"]) >= len(seed.CATEGORIES)
+    assert len(body["attributes"]) >= len(seed.ATTRIBUTES)
+    assert len(body["brands"]) >= len(seed.BRANDS)
+    # Ensure seed categories still present
+    seed_slugs = {c.slug for c in seed.CATEGORIES}
+    returned_slugs = {c["slug"] for c in body["categories"]}
+    assert seed_slugs.issubset(returned_slugs)
 
 
 def test_category_slugs_are_at_most_two_levels():
@@ -466,6 +478,7 @@ def test_unbuilt_endpoints_are_marked_contract_only():
     # implemented in features/profile/backend/recompute.py.
     assert sorted(unmarked) == [
         "DELETE /v1/alerts/{alert_id}",
+        "DELETE /v1/taxonomy/categories/{slug}",
         "DELETE /v1/users/me",
         "GET /health",
         "GET /internal/health",
@@ -481,6 +494,8 @@ def test_unbuilt_endpoints_are_marked_contract_only():
         "GET /v1/feed/collab",
         "GET /v1/merchants",
         "GET /v1/taxonomy",
+        "GET /v1/taxonomy/attributes",
+        "GET /v1/taxonomy/categories",
         "GET /v1/users/me",
         "GET /v1/users/me/similar",
         "GET /v1/users/me/taste",
@@ -501,8 +516,11 @@ def test_unbuilt_endpoints_are_marked_contract_only():
         "POST /v1/deals/{deal_id}/retry",
         "POST /v1/digest/unsubscribe",
         "POST /v1/events",
+        "POST /v1/taxonomy/attributes",
+        "POST /v1/taxonomy/categories",
         "POST /v1/users",
         "POST /v1/users/me/taste/recompute",
+        "PUT /v1/taxonomy/categories/{slug}",
         "PUT /v1/users/me/digest",
         "PUT /v1/users/me/taste",
     ]

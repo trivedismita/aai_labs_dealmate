@@ -45,6 +45,43 @@ function toNumber(value: string | null | undefined, fallback: number): number {
   return Number.isFinite(parsed) ? parsed : fallback;
 }
 
+export function dedupeLeavesByLabel(
+  leaves: { slug: string; label: string }[],
+): { slug: string; label: string }[] {
+  // Deduplicate by label (case-insensitive) to avoid showing Health twice
+  // when both health.general and health.supplement exist, and Pet Food twice
+  // when custom.pets-pet-food and pets.pet-food coexist.
+  const seen = new Map<string, { slug: string; label: string }>();
+  for (const c of leaves) {
+    const key = c.label.trim().toLowerCase();
+    if (!key) continue;
+    const existing = seen.get(key);
+    if (!existing) {
+      seen.set(key, c);
+    } else {
+      const isExistingCustom = existing.slug.startsWith('custom.');
+      const isNewCustom = c.slug.startsWith('custom.');
+      const isExistingGeneral = existing.slug.endsWith('.general');
+      const isNewGeneral = c.slug.endsWith('.general');
+      // Always prefer non-custom over custom, regardless of length
+      if (isExistingCustom && !isNewCustom) {
+        seen.set(key, c);
+      } else if (!isExistingCustom && isNewCustom) {
+        // keep existing canonical
+      } else if (isExistingGeneral && !isNewGeneral) {
+        // Prefer specific leaf (supplement) over generic general
+        seen.set(key, c);
+      } else if (!isExistingGeneral && isNewGeneral) {
+        // keep existing specific
+      } else if (c.slug.length < existing.slug.length) {
+        // For same tier, prefer shorter canonical (pets.pet-food vs custom.pets-pet-food)
+        seen.set(key, c);
+      }
+    }
+  }
+  return Array.from(seen.values());
+}
+
 /**
  * Persist the digest opt-in and timezone (§6.7).
  *
@@ -129,7 +166,8 @@ export function ProfileForm({ mode }: ProfileFormProps) {
     };
   }, []);
 
-  // Wire chips to backend taxonomy/merchants allowlists (T283887743) with hardcoded fallback
+  // Wire chips to backend taxonomy/merchants allowlists with dynamic runtime additions.
+  // Categories/attributes discovered via alerts and deal corrections appear here without a code change.
   useEffect(() => {
     let cancelled = false;
     async function loadTaxonomy() {
@@ -140,12 +178,24 @@ export function ProfileForm({ mode }: ProfileFormProps) {
         ]);
         if (!cancelled && taxRes.ok) {
           const data = await taxRes.json();
-          const leaves = (data.categories || []).filter((c: { parent: string | null }) => c.parent !== null);
-          if (leaves.length) {
-            setCategoryOptions(leaves.slice(0, 12).map((c: { slug: string; label: string }) => ({ id: c.slug, label: c.label })));
+          const rawLeaves = (data.categories || []).filter((c: { parent: string | null }) => c.parent !== null);
+          if (rawLeaves.length) {
+            const deduped = dedupeLeavesByLabel(rawLeaves as { slug: string; label: string }[]);
+            // Show all leaves, including dynamic `custom.*` categories, not just the first 12.
+            setCategoryOptions(deduped.map((c) => ({ id: c.slug, label: c.label })));
           }
           const attrs = (data.attributes || []).map((a: { slug: string }) => a.slug);
-          if (attrs.length) setAttributeOptions(attrs);
+          if (attrs.length) {
+            // Merge dynamic attributes with fallback; keep `discovered` group visible.
+            // Preserve order from server (group, label) and append any local-only ones.
+            const merged = Array.from(new Set([...attrs, ...ATTRIBUTE_OPTIONS]));
+            setAttributeOptions(merged);
+          }
+          // If taxonomy version changed, other components may want to refresh filters.
+          // Persist version so a future load can detect drift (optional).
+          try {
+            if (data.version) localStorage.setItem('dealmate:taxonomy-version', String(data.version));
+          } catch {}
         }
         if (!cancelled && merchRes.ok) {
           const mData = await merchRes.json();
@@ -159,8 +209,22 @@ export function ProfileForm({ mode }: ProfileFormProps) {
       }
     }
     void loadTaxonomy();
+    // Re-fetch when taxonomy is extended elsewhere (alert/deal publish) or when tab becomes visible.
+    function refresh() {
+      void loadTaxonomy();
+    }
+    if (typeof window !== 'undefined') {
+      window.addEventListener('dealmate:taxonomy-updated', refresh);
+      window.addEventListener('focus', refresh);
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'visible') refresh();
+      });
+    }
     return () => {
       cancelled = true;
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('dealmate:taxonomy-updated', refresh);
+      }
     };
   }, []);
 

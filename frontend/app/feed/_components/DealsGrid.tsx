@@ -1,4 +1,4 @@
-import type { DealUI } from "../_lib/types";
+import type { DealUI, TaxonomyCategory } from "../_lib/types";
 import { DealCard } from "./DealCard";
 
 interface DealsGridProps {
@@ -6,9 +6,10 @@ interface DealsGridProps {
   loading?: boolean;
   onSave: (id: string) => void;
   onOpen: (id: string) => void;
+  taxonomy?: TaxonomyCategory[];
 }
 
-export function DealsGrid({ deals, loading = false, onSave, onOpen }: DealsGridProps) {
+export function DealsGrid({ deals, loading = false, onSave, onOpen, taxonomy }: DealsGridProps) {
   if (loading) {
     return (
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
@@ -34,7 +35,7 @@ export function DealsGrid({ deals, loading = false, onSave, onOpen }: DealsGridP
   return (
     <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
       {deals.map((deal) => (
-        <DealCard key={deal.id} deal={deal} onSave={onSave} onOpen={onOpen} />
+        <DealCard key={deal.id} deal={deal} onSave={onSave} onOpen={onOpen} taxonomy={taxonomy} />
       ))}
     </div>
   );

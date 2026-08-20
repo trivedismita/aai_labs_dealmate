@@ -14,6 +14,7 @@ interface ForYouTabsProps {
   onTabChange: (tab: FeedTab) => void;
   onSortChange: (sort: SortBy) => void;
   onCategoryChange: (category: string) => void;
+  onSubmitClick?: () => void;
 }
 
 const ALLOWED_TABS = new Set<FeedTab>(["for_you", "following", "saved", "alerts"]);
@@ -50,6 +51,7 @@ export function ForYouTabs({
   onTabChange,
   onSortChange,
   onCategoryChange,
+  onSubmitClick,
 }: ForYouTabsProps) {
   // Mirrors the sort allowlist: never hand the parent a slug we didn't offer.
   const allowedCategories = new Set(categories.map((c) => c.slug));
@@ -94,6 +96,17 @@ export function ForYouTabs({
             </button>
           );
         })}
+
+        {/* Submit — lives in the same tablist, next to Alerts, opens modal */}
+        <button
+          type="button"
+          onClick={() => onSubmitClick?.()}
+          aria-label="Submit a deal"
+          className="glass glass-edge flex items-center gap-1.5 whitespace-nowrap rounded-full border border-fb/20 bg-fb-light px-4 py-[7px] text-[13px] font-semibold text-fb transition hover:border-fb/40 hover:bg-fb/10"
+        >
+          <span aria-hidden="true" className="text-[14px] leading-none">+</span>
+          Submit
+        </button>
       </div>
 
       {active !== "alerts" && (

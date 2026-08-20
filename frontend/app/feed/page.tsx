@@ -35,7 +35,7 @@ export default async function FeedPage({ searchParams }: PageProps<"/feed">) {
 
   return (
     <div className="min-h-screen">
-      <AppHeader active="feed" />
+      <AppHeader />
 
       <main className="mx-auto w-full max-w-[1440px] px-4 py-5 md:px-6 md:py-6">
         {feed ? (

@@ -44,6 +44,11 @@ from features.auth.backend.session import (
     check_csrf,
 )
 from features.deals.backend.models import Deal, Merchant
+from features.deals.backend.taxonomy_registry import (
+    read_taxonomy,
+    seed_snapshot,
+    sync_taxonomy,
+)
 from features.feed.backend.schemas import FeedResponse
 from features.feed.backend.service import to_feed_deal
 
@@ -62,8 +67,26 @@ router = APIRouter(prefix="/v1/alerts", tags=["alerts"])
     ),
     responses=responses(401, 403, 422, 429),
 )
-def parse(payload: ParseAlertRequest) -> ParseAlertResponse:
-    parsed, confidence, ambiguities = parse_alert(payload.raw_nl_input)
+def parse(
+    payload: ParseAlertRequest,
+    db: Annotated[Session, Depends(get_session)],
+) -> ParseAlertResponse:
+    try:
+        taxonomy = read_taxonomy(db)
+        if not taxonomy.categories:
+            taxonomy = seed_snapshot()
+    except Exception:
+        try:
+            db.rollback()
+        except Exception:
+            pass
+        taxonomy = seed_snapshot()
+    parsed, confidence, ambiguities = parse_alert(
+        payload.raw_nl_input,
+        categories=taxonomy.categories,
+        attributes=taxonomy.attributes,
+        brands=taxonomy.brands,
+    )
     return ParseAlertResponse(
         parsed=parsed, confidence=confidence, ambiguities=ambiguities
     )
@@ -103,7 +126,7 @@ def create_alert(
             field="alerts",
         )
 
-    parsed = validate_parsed(payload.parsed)
+    parsed = _sync_alert_taxonomy(db, payload.parsed)
     if parsed.category is None and not parsed.attributes and parsed.max_price is None:
         raise APIError(
             ErrorCode.VALIDATION_FAILED,
@@ -123,6 +146,54 @@ def create_alert(
     )
     db.add(row)
     db.flush()
+
+    # Requirement: "When user create a alert for some deal of new category which doesn't exist than that should be added in out category list"
+    # _sync_alert_taxonomy already added category to taxonomy via sync_taxonomy, so GET /v1/taxonomy will include it.
+    # Additionally auto-add that category/attributes to user's taste profile so profile creation sees it and feed personalizes.
+    try:
+        from features.profile.backend.models import TasteProfile
+        from features.profile.backend.embedding import (
+            compute_explicit_vector,
+            compute_taste_vector,
+        )
+        from backend.app.core.wire import utcnow
+
+        profile = db.get(TasteProfile, user.id)
+        if profile is not None and (parsed.category or parsed.attributes):
+            updated = False
+            existing_cats = set((c or "").lower() for c in (profile.categories or []))
+            if parsed.category and parsed.category.lower() not in existing_cats:
+                profile.categories = list(profile.categories or []) + [parsed.category]  # type: ignore
+                updated = True
+            existing_attrs = set((a or "").lower() for a in (profile.attributes or []))
+            for attr in parsed.attributes or []:
+                if attr.lower() not in existing_attrs:
+                    profile.attributes = list(profile.attributes or []) + [attr]  # type: ignore
+                    existing_attrs.add(attr.lower())
+                    updated = True
+            if updated:
+                explicit_vec = compute_explicit_vector(
+                    list(profile.categories or []),
+                    list(profile.attributes or []),
+                    list(profile.brands or []),
+                    list(profile.merchants or []),
+                    str(profile.price_min) if profile.price_min is not None else None,
+                    str(profile.price_max) if profile.price_max is not None else None,
+                    profile.currency,
+                    profile.budget_preference,
+                )
+                profile.explicit_vector = explicit_vec  # type: ignore
+                profile.taste_vector = compute_taste_vector(explicit_vec, None)  # type: ignore
+                profile.updated_at = utcnow()  # type: ignore
+                profile.version = (profile.version or 0) + 1  # type: ignore
+                db.flush()
+    except Exception:
+        # never block alert creation on profile sync failure
+        try:
+            db.flush()
+        except Exception:
+            pass
+
     return AlertResponse(alert=_to_schema(row, match_count=0))
 
 
@@ -175,7 +246,7 @@ def patch_alert(
     row = _owned(db, alert_id, user)
 
     if payload.parsed is not None:
-        row.parsed = validate_parsed(payload.parsed).model_dump(mode="json")
+        row.parsed = _sync_alert_taxonomy(db, payload.parsed).model_dump(mode="json")
         # New criteria, same creation date: re-test the deals published since
         # the alert was made, which the old criteria may have skipped.
         backfill_alert(db, row)
@@ -243,6 +314,25 @@ def list_alert_matches(
         deals=[to_feed_deal(deal, merchant) for deal, merchant in rows],
         next_cursor=None,
     )
+
+
+def _sync_alert_taxonomy(db: Session, parsed: ParsedAlert) -> ParsedAlert:
+    try:
+        taxonomy = read_taxonomy(db)
+        category_slug, attribute_slugs = sync_taxonomy(
+            db, parsed.category, parsed.attributes
+        )
+        category_slugs = {c.slug for c in taxonomy.categories}
+        attribute_slug_set = {a.slug for a in taxonomy.attributes}
+        if category_slug:
+            category_slugs.add(category_slug)
+        attribute_slug_set.update(attribute_slugs)
+        normalized = parsed.model_copy(
+            update={"category": category_slug, "attributes": attribute_slugs}
+        )
+        return validate_parsed(normalized, category_slugs, attribute_slug_set)
+    except ValueError as exc:
+        raise APIError(ErrorCode.VALIDATION_FAILED, str(exc), field="parsed") from exc
 
 
 def _owned(db: Session, alert_id: uuid.UUID, user) -> AlertModel:

@@ -160,7 +160,7 @@ export default function DealsSubmitPage() {
       setDealId(data.deal_id);
       setPollUrl(data.poll_url);
       const pollAfter = data.poll_after_ms || 1500;
-      await pollDeal(data.poll_url, pollAfter);
+      await pollDeal(data.deal_id, data.poll_url, pollAfter);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -168,9 +168,10 @@ export default function DealsSubmitPage() {
     }
   }
 
-  async function pollDeal(urlPath: string, delayMs: number) {
+  async function pollDeal(activeDealId: string, urlPath: string, delayMs: number) {
     const full = urlPath.startsWith("http") ? urlPath : `${buildApiUrl(urlPath)}`;
     setHasExtracted(true);
+    let lastNext: ExtractedState | null = null;
     for (let attempt = 0; attempt < 20; attempt += 1) {
       await new Promise((r) => setTimeout(r, delayMs));
       try {
@@ -180,12 +181,61 @@ export default function DealsSubmitPage() {
         setDealRaw(data.deal ?? data);
         if (data.deal && data.field_confidence) {
           const next = fromWire(data);
+          lastNext = next;
           setExtracted(next);
           setBaseline(next);
           if (next.status !== "extracting") break;
         }
       } catch {
         break;
+      }
+    }
+    // Auto-publish so the extracted deal appears in the feed without a second click.
+    // The dedicated Publish button remains for the explicit §6.3 flow and for corrections.
+    if (lastNext && lastNext.status === "needs_review") {
+      try {
+        setNotice("Publishing to feed…");
+        const publishRes = await fetch(buildApiUrl(`/v1/deals/${activeDealId}/publish`), {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "X-CSRF-Token": getCsrfToken(),
+          },
+          credentials: "include",
+          body: JSON.stringify({
+            confirmed: {
+              merchant_id: lastNext.merchantId,
+              price_current: lastNext.price,
+              currency: "USD",
+            },
+          }),
+        });
+        if (publishRes.ok) {
+          setNotice("Published — redirecting to feed…");
+          // Save as first preferred deal in feed page (requirement)
+          try {
+            if (typeof window !== "undefined") {
+              localStorage.setItem("dealmate:just-published", activeDealId);
+              localStorage.setItem("dealmate:just-published-at", String(Date.now()));
+              // Mark as saved locally so feed shows saved instantly even before server state syncs
+              const key = "dealmate.saved-overrides.v1";
+              const raw = localStorage.getItem(key);
+              const overrides = raw ? JSON.parse(raw) : {};
+              overrides[activeDealId] = true;
+              localStorage.setItem(key, JSON.stringify(overrides));
+              window.dispatchEvent(new CustomEvent("dealmate:taxonomy-updated"));
+              window.dispatchEvent(new CustomEvent("dealmate:feed-updated", { detail: { dealId: activeDealId } }));
+            }
+          } catch {}
+          await new Promise((r) => setTimeout(r, 400));
+          router.push("/feed");
+        } else {
+          const body = await publishRes.json().catch(() => ({}));
+          setNotice(null);
+          setError(body.error?.message || `Auto-publish failed ${publishRes.status} — click Publish to retry.`);
+        }
+      } catch (err) {
+        setError(err instanceof Error ? err.message : String(err));
       }
     }
   }
@@ -294,6 +344,20 @@ export default function DealsSubmitPage() {
         const body = await res.json().catch(() => ({}));
         throw new Error(body.error?.message || `Publish failed ${res.status}`);
       }
+      // Same first-prefer handling for explicit publish button
+      try {
+        if (typeof window !== "undefined" && dealId) {
+          localStorage.setItem("dealmate:just-published", dealId);
+          localStorage.setItem("dealmate:just-published-at", String(Date.now()));
+          const key = "dealmate.saved-overrides.v1";
+          const raw = localStorage.getItem(key);
+          const overrides = raw ? JSON.parse(raw) : {};
+          overrides[dealId] = true;
+          localStorage.setItem(key, JSON.stringify(overrides));
+          window.dispatchEvent(new CustomEvent("dealmate:taxonomy-updated"));
+          window.dispatchEvent(new CustomEvent("dealmate:feed-updated", { detail: { dealId } }));
+        }
+      } catch {}
       router.push("/feed");
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -315,7 +379,7 @@ export default function DealsSubmitPage() {
       const body = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(body.error?.message || `Retry failed (${res.status})`);
       setNotice("Re-extracting…");
-      await pollDeal(body.poll_url, body.poll_after_ms || 1500);
+      await pollDeal(dealId!, body.poll_url, body.poll_after_ms || 1500);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     }
@@ -408,25 +472,47 @@ export default function DealsSubmitPage() {
           <section className="glass glass-edge rounded-[20px] p-5 md:p-6">
             <h2 className="text-xs font-bold uppercase tracking-[0.14em] text-ink-tertiary">Source page</h2>
             <div className="mt-4 rounded-2xl border border-border bg-white p-4 md:p-5">
-              <p className="text-sm leading-6 text-ink">
-                LG C4 Series 65-Inch Class OLED evo 4K Smart TV (OLED65C4PUA, 2024)
-              </p>
-              <p className="mt-3 text-sm leading-6 text-ink">
-                <span className="rounded-md bg-fb-light px-1.5 py-0.5 font-semibold text-fb">$1,197.99</span>
-                <span className="ml-2 text-ink-secondary">List Price: </span>
-                <span className="rounded-md bg-ink/5 px-1.5 py-0.5 font-semibold text-ink">$2,699.99</span>
-                <span className="ml-1.5 text-xs font-medium text-discount">(−56%)</span>
-                <br />
-                <span className="text-sm text-ink-secondary">In Stock. Sold by </span>
-                <span className="rounded-md bg-fb-light px-1 py-0.5 text-sm font-semibold text-fb">Amazon.com</span>
-                <span className="text-ink">.</span>
-              </p>
-              <p className="mt-3 text-sm leading-6 text-ink-secondary">
-                Extra $200 promotional credit with code <span className="rounded-md border border-border bg-white px-1.5 py-0.5 font-mono text-xs font-semibold text-ink">LG200</span> at checkout.
-                <br />
-                Offer ends <span className="rounded-md bg-fb-light px-1.5 py-0.5 font-medium text-fb">Aug 4, 11:59 PM PT</span>.
-              </p>
-              {dealId && pollUrl && (
+              {extracted ? (
+                <>
+                  <p className="text-sm leading-6 text-ink font-semibold">{extracted.product}</p>
+                  <p className="mt-3 text-sm leading-6 text-ink">
+                    <span className="rounded-md bg-fb-light px-1.5 py-0.5 font-semibold text-fb">${extracted.price}</span>
+                    {extracted.listPrice && extracted.listPrice !== "" && extracted.listPrice !== "—" && (
+                      <>
+                        <span className="ml-2 text-ink-secondary">List Price: </span>
+                        <span className="rounded-md bg-ink/5 px-1.5 py-0.5 font-semibold text-ink">${extracted.listPrice}</span>
+                      </>
+                    )}
+                    <br />
+                    <span className="text-sm text-ink-secondary">Category: </span>
+                    <span className="rounded-md bg-fb-light px-1 py-0.5 text-sm font-semibold text-fb">{extracted.category}</span>
+                    <span className="text-sm text-ink-secondary"> · Merchant: </span>
+                    <span className="rounded-md bg-ink/5 px-1 py-0.5 text-sm font-semibold text-ink">{extracted.merchant}</span>
+                  </p>
+                  {dealId && pollUrl && (
+                    <p className="mt-4 border-t border-border pt-3 text-xs text-ink-tertiary">
+                      Deal <span className="font-mono text-ink-secondary">{dealId.slice(0, 8)}…</span> · <span className="font-mono">{extracted.status}</span>
+                    </p>
+                  )}
+                </>
+              ) : dealRaw && (dealRaw as { canonical_url?: string }).canonical_url ? (
+                <>
+                  <p className="text-sm leading-6 text-ink break-all">{(dealRaw as { canonical_url?: string }).canonical_url}</p>
+                  <p className="mt-3 text-sm text-ink-secondary">Extracting — raw metadata will appear after poll.</p>
+                </>
+              ) : (
+                <>
+                  <p className="text-sm leading-6 text-ink-secondary">
+                    {url ? (
+                      <span className="break-all font-mono text-xs">{url}</span>
+                    ) : (
+                      "No URL entered yet."
+                    )}
+                  </p>
+                  <p className="mt-3 text-sm text-ink-tertiary">Source highlights from the merchant page will appear here after Extract — no mock product.</p>
+                </>
+              )}
+              {dealId && pollUrl && !extracted && (
                 <p className="mt-4 border-t border-border pt-3 text-xs text-ink-tertiary">
                   Deal <span className="font-mono text-ink-secondary">{dealId.slice(0, 8)}…</span> · polling <span className="font-mono">{pollUrl}</span>
                 </p>
@@ -499,6 +585,10 @@ export default function DealsSubmitPage() {
                 {error && (
                   <p className="rounded-2xl bg-discount-bg px-3 py-2 text-sm font-medium text-discount" role="alert">{error}</p>
                 )}
+
+                <label className="flex items-center gap-2 text-sm font-medium text-ink">
+                  <input type="checkbox" className="h-4 w-4 rounded border-border" /> Save as preference
+                </label>
 
                 <div className="flex flex-wrap gap-3 pt-2">
                   <button

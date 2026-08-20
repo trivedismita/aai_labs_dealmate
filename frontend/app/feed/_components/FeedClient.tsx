@@ -116,22 +116,24 @@ export function FeedClient({
     setCurrentNeedsOnboarding(needsOnboarding);
   }, [needsOnboarding]);
 
-  // Listen for taste profile updates (dispatched by ProfileForm after PUT /v1/users/me/taste)
+  // Listen for taste profile updates and taxonomy/feed updates (deal submit & alert category discoveries)
   useEffect(() => {
     const handler = () => {
       void refetchFeed();
     };
     window.addEventListener("dealmate:taste-updated", handler);
-    // Also refetch when tab becomes visible again (user returned from profile tab)
+    window.addEventListener("dealmate:taxonomy-updated", handler);
+    window.addEventListener("dealmate:feed-updated", handler);
+    // Also refetch when tab becomes visible again (user returned from profile tab or submit)
     const onVisibility = () => {
       if (document.visibilityState === "visible") void refetchFeed();
     };
     document.addEventListener("visibilitychange", onVisibility);
-    // Deliberately not bound to window focus as well. Focus and
-    // visibilitychange both fire on an ordinary tab switch, so the feed was
-    // being refetched twice for every alt-tab.
+    // Deliberately not bound to window focus as well to avoid double fetch, but listen for taxonomy changes
     return () => {
       window.removeEventListener("dealmate:taste-updated", handler);
+      window.removeEventListener("dealmate:taxonomy-updated", handler);
+      window.removeEventListener("dealmate:feed-updated", handler);
       document.removeEventListener("visibilitychange", onVisibility);
     };
   }, [refetchFeed]);
@@ -218,7 +220,23 @@ export function FeedClient({
   const visible = useMemo(() => {
     if (tab === "saved") {
       const out = savedDeals ?? deals.filter((d) => d.isSaved);
-      return applyFilters(out, { ...DEFAULT_FILTERS, sortBy });
+      const filtered = applyFilters(out, { ...DEFAULT_FILTERS, sortBy });
+      // Ensure just-published saved deal is first in saved tab too (first prefer requirement)
+      try {
+        if (typeof window !== "undefined") {
+          const justId = localStorage.getItem("dealmate:just-published");
+          if (justId) {
+            const idx = filtered.findIndex((d) => d.id === justId);
+            if (idx > 0) {
+              const copy = [...filtered];
+              const [first] = copy.splice(idx, 1);
+              copy.unshift(first);
+              return copy;
+            }
+          }
+        }
+      } catch {}
+      return filtered;
     }
     if (tab === "following") {
       // People like you: deals saved by similar users (collab) that you haven't hidden
@@ -232,7 +250,30 @@ export function FeedClient({
       // Last fallback: empty until collab fetch completes
       return [];
     }
-    return applyFilters(deals, { ...DEFAULT_FILTERS, sortBy });
+    const filtered = applyFilters(deals, { ...DEFAULT_FILTERS, sortBy });
+    // First prefer logic: user's just-submitted deal should be first (requirement)
+    // Backend already boosts own submissions via W_OWN_SUBMISSION, but frontend pin ensures instant visibility
+    try {
+      if (typeof window !== "undefined") {
+        const justId = localStorage.getItem("dealmate:just-published");
+        const justAt = localStorage.getItem("dealmate:just-published-at");
+        const isRecent = justAt ? Date.now() - Number(justAt) < 24 * 60 * 60 * 1000 : true;
+        if (justId && isRecent) {
+          const idx = filtered.findIndex((d) => d.id === justId);
+          if (idx > 0) {
+            const copy = [...filtered];
+            const [first] = copy.splice(idx, 1);
+            copy.unshift(first);
+            return copy;
+          }
+        }
+        if (justAt && !isRecent) {
+          localStorage.removeItem("dealmate:just-published");
+          localStorage.removeItem("dealmate:just-published-at");
+        }
+      }
+    } catch {}
+    return filtered;
   }, [deals, savedDeals, tab, sortBy, collabDealIds]);
 
   const counts = useMemo(

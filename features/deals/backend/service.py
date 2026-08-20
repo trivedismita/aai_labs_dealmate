@@ -79,7 +79,7 @@ _CATEGORY_HINTS: tuple[tuple[tuple[str, ...], str], ...] = (
         ("olive oil", "cooking oil", "honey", "peanut butter", "almond butter"),
         "grocery.pantry",
     ),
-    # Pet & baby – more specific than generic
+    # Pet & baby – more specific than generic, always use canonical slugs (lowercase dot)
     (
         (
             "pet supply",
@@ -90,13 +90,13 @@ _CATEGORY_HINTS: tuple[tuple[tuple[str, ...], str], ...] = (
             "cat treats",
             "pet food",
         ),
-        "Pet supplies",
+        "pets.pet-food",
     ),
     (
         ("diaper", "baby formula", "baby food", "stroller", "car seat", "baby carrier"),
         "baby.gear",
     ),
-    # Electronics – specific
+    # Electronics – specific, canonical slugs
     (("television", " oled ", " qled ", " smart tv", " tv "), "electronics.tv"),
     (("laptop", "notebook", "macbook", "chromebook"), "electronics.laptop"),
     (
@@ -107,7 +107,7 @@ _CATEGORY_HINTS: tuple[tuple[tuple[str, ...], str], ...] = (
         ("smartphone", "iphone", "android phone", "galaxy s", "pixel phone"),
         "electronics.phone",
     ),
-    (("ipad", "galaxy tab", "android tablet", "tablet computer"), "Tablets"),
+    (("ipad", "galaxy tab", "android tablet", "tablet computer"), "custom.tablet"),
     (
         ("smartwatch", "fitness tracker", "apple watch", "galaxy watch"),
         "electronics.wearable",
@@ -169,54 +169,52 @@ _CATEGORY_HINTS: tuple[tuple[tuple[str, ...], str], ...] = (
         ),
         "home.kitchen",
     ),
-    (("book", "paperback", "hardcover", "kindle"), "Books"),
-    (("toy", "lego", "doll", "action figure"), "Toys"),
+    (("book", "paperback", "hardcover", "kindle"), "custom.books"),
+    (("toy", "lego", "doll", "action figure"), "custom.toys"),
     (("auto part", "car part", "motor oil", "brake pad"), "auto.parts"),
 )
 
 # Generic words that should never become a category by themselves
 _GENERIC_CATEGORY_STOPWORDS = frozenset(
     {
-        "deal",
-        "sale",
-        "pack",
-        "count",
-        "bottle",
-        "tablets",
-        "capsules",
-        "softgels",
-        "gummies",
-        "chewables",
-        "new",
-        "best",
-        "top",
-        "organic",
-        "natural",
-        "made",
-        "nature",
-        "made",
-        "with",
-        "for",
-        "and",
-        "the",
         "100",
-        "60",
         "30",
+        "60",
         "90",
-        "limited",
-        "time",
-        "free",
-        "shipping",
-        "prime",
         "amazon",
-        "walmart",
-        "target",
+        "and",
+        "best",
+        "bottle",
+        "capsules",
+        "chewables",
         "count",
         "ct",
-        "oz",
-        "mg",
-        "mcg",
+        "deal",
+        "for",
+        "free",
+        "gummies",
         "iu",
+        "limited",
+        "made",
+        "mcg",
+        "mg",
+        "natural",
+        "nature",
+        "new",
+        "organic",
+        "oz",
+        "pack",
+        "prime",
+        "sale",
+        "shipping",
+        "softgels",
+        "tablets",
+        "target",
+        "the",
+        "time",
+        "top",
+        "walmart",
+        "with",
     }
 )
 
@@ -354,7 +352,7 @@ def extract_fields_from_html(html_text: str, base_url: str) -> dict[str, Any]:
                 p = _decimal(m.group(1))
                 if p is not None:
                     fields["price_current"] = str(p)
-            except:
+            except Exception:
                 pass
     list_price = _decimal(metadata.get("price_list"))
     if list_price is not None:
@@ -366,7 +364,7 @@ def extract_fields_from_html(html_text: str, base_url: str) -> dict[str, Any]:
                 p2 = _decimal(m2.group(1))
                 if p2 is not None:
                     fields["price_list"] = str(p2)
-            except:
+            except Exception:
                 pass
     img = metadata.get("image_url")
     if img:
@@ -838,56 +836,87 @@ def _infer_category(title: str, declared_category: str | None) -> str:
 def _fallback_category_from_title(title: str) -> str | None:
     """Guess a category phrase from a deal title when no hint matches.
 
-    Example: "Nature Made Multivitamin 100 tablets" -> "Multivitamin"
-    Returns a short human label (1-2 words) that will be normalized to custom.*
-    via taxonomy_registry.category_slug_for.
+    Conservative: only returns a short label that is in the allowed fallback
+    noun set to avoid noisy custom.* categories (Argus suggestion). For
+    health-related titles like multivitamin, the hint table already returns
+    health.supplement, so fallback returning None is safe and falls back to
+    electronics.tv instead of creating custom.multivitamin noise. The caller
+    can decide to keep None and let sync handle canonical slugs.
+
+    Example: "Yoga Pants Leggings" -> "Leggings" (allowed) -> custom.leggings
+    "Apple AirPods Pro" -> hint catches audio before fallback, so None path not used.
     """
     if not title:
         return None
-    # Extract alphabetic words >=3 chars
     words = re.findall(r"[a-zA-Z]{3,}", title)
     if not words:
         return None
     lowered_words = [w.lower() for w in words]
-    # Filter generic stopwords
-    filtered = [
-        w for w in lowered_words if w.lower() not in _GENERIC_CATEGORY_STOPWORDS
-    ]
+    filtered = [w for w in lowered_words if w not in _GENERIC_CATEGORY_STOPWORDS]
     if not filtered:
-        filtered = lowered_words
-    # Prefer last meaningful words (product type is usually at end)
-    # e.g. "Nature Made Multivitamin" -> multivitamin
-    # Take up to 2 words from the end that look like a category
-    if len(filtered) >= 2:
-        # If last word is a good category candidate, use it alone when it's specific
-        last = filtered[-1]
-        # common product-type suffixes that work better as single
-        single_ok = {
-            "multivitamin",
-            "vitamin",
-            "supplement",
-            "protein",
-            "probiotic",
-            "collagen",
-            "tea",
+        return None
+    # Allowlist of product-type nouns that are reasonable as custom categories
+    # - keeps noise low, addresses Argus "len>=5 heuristic produces noisy custom categories"
+    _ALLOWED_FALLBACK_NOUNS = frozenset(
+        {
+            "book",
+            "books",
+            "toy",
+            "toys",
+            "shoe",
+            "shoes",
+            "legging",
+            "leggings",
+            "pants",
+            "jacket",
+            "hoodie",
+            "jeans",
+            "glasses",
+            "watch",
+            "bag",
+            "luggage",
+            "tent",
+            "chair",
+            "table",
+            "sofa",
+            "mattress",
+            "pillow",
+            "blanket",
             "coffee",
+            "tea",
             "chocolate",
-            "snack",
+            "honey",
             "oil",
             "powder",
-            "gummies",
-            "capsules",
+            "protein",
+            "vitamin",
+            "multivitamin",
+            "supplement",
+            "probiotic",
+            "collagen",
+            "shampoo",
+            "soap",
+            "lotion",
+            "cream",
+            "serum",
+            "food",
+            "treats",
+            "kibble",
         }
-        if last in single_ok or len(last) >= 5:
+    )
+    last = filtered[-1]
+    # If last word is not in allowlist and not a known health/grocery noun, don't create noisy custom
+    if last not in _ALLOWED_FALLBACK_NOUNS:
+        # Try two-word phrase where last word is allowed
+        if len(filtered) >= 2 and filtered[-1] in _ALLOWED_FALLBACK_NOUNS:
+            # ok, use last
             return last.title()
-        # Otherwise try two-word phrase from end
-        candidate = f"{filtered[-2]} {filtered[-1]}"
-        if len(candidate) <= 30:
-            return candidate.title()
-        return last.title()
-    elif filtered:
-        return filtered[-1].title()
-    return None
+        # Special case: if title contains health-related words but hint missed, map to Health
+        if any(w in filtered for w in ("multivitamin", "vitamin", "supplement")):
+            return "health.supplement"
+        return None
+    # Single allowed noun is okay
+    return last.title()
 
 
 def _infer_attributes(

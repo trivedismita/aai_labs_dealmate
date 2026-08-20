@@ -2,13 +2,53 @@
 
 import { Fragment, useEffect, useState } from "react";
 import { Heart } from "lucide-react";
-import type { DealUI } from "../_lib/types";
+import type { DealUI, TaxonomyCategory } from "../_lib/types";
 import { displayPrice } from "../_lib/mappers";
 
 interface DealCardProps {
   deal: DealUI;
   onSave: (id: string) => void;
   onOpen: (id: string) => void;
+  /** Taxonomy for dynamic label lookup – avoids hardcoded top-level map (Argus) */
+  taxonomy?: TaxonomyCategory[];
+}
+
+function humanizeSlug(slug: string): string {
+  return slug
+    .replace(/-/g, " ")
+    .replace(/\./g, " ")
+    .split(" ")
+    .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
+    .join(" ")
+    .trim();
+}
+
+function categoryDisplayLabel(categorySlug: string, taxonomy?: TaxonomyCategory[]): string {
+  if (!categorySlug) return "General";
+  const top = categorySlug.split(".")[0] || "";
+  // Prefer taxonomy label for top-level slug (dynamic, not hardcoded)
+  if (taxonomy) {
+    const found = taxonomy.find((c) => c.slug === top);
+    if (found?.label) return found.label;
+  }
+  // Fallback map only for legacy slugs where taxonomy not yet loaded – minimal
+  const fallback: Record<string, string> = {
+    electronics: "Electronics",
+    health: "Health",
+    grocery: "Grocery",
+    beauty: "Beauty",
+    home: "Home",
+    apparel: "Apparel",
+    gaming: "Gaming",
+    outdoors: "Outdoors",
+    baby: "Baby",
+    tools: "Tools",
+    auto: "Auto",
+    travel: "Travel",
+    pets: "Pets",
+    custom: "General",
+  };
+  return fallback[top] ?? humanizeSlug(top);
 }
 
 function upgradeToHighRes(url: string): string {
@@ -49,7 +89,7 @@ function fallbackImageForCategory(category: string): string {
   return mapping[top] || "https://images.unsplash.com/photo-1607082348824-0a96f2a4b9da?q=80&w=1200&auto=format&fit=crop";
 }
 
-export function DealCard({ deal, onSave, onOpen }: DealCardProps) {
+export function DealCard({ deal, onSave, onOpen, taxonomy }: DealCardProps) {
   const [imgError, setImgError] = useState(false);
   const [currentSrc, setCurrentSrc] = useState<string | null>(deal.imageUrl ? upgradeToHighRes(deal.imageUrl) : null);
   const [fallbackTried, setFallbackTried] = useState(false);
@@ -145,27 +185,7 @@ export function DealCard({ deal, onSave, onOpen }: DealCardProps) {
             {deal.merchantName.charAt(0)}
           </span>
           <span className="truncate">
-            {deal.merchantName} · {(() => {
-              const top = deal.category.split(".")[0] || "";
-              // Map custom.* back to meaningful top-level when possible using taxonomy label fallback
-              // For health.supplement, show Health not supplement/multivitamin
-              const map: Record<string, string> = {
-                electronics: "Electronics",
-                health: "Health",
-                grocery: "Grocery",
-                beauty: "Beauty",
-                home: "Home",
-                apparel: "Apparel",
-                gaming: "Gaming",
-                outdoors: "Outdoors",
-                baby: "Baby",
-                tools: "Tools",
-                auto: "Auto",
-                travel: "Travel",
-                custom: "General",
-              };
-              return map[top] ?? top.charAt(0).toUpperCase() + top.slice(1);
-            })()}
+            {deal.merchantName} · {categoryDisplayLabel(deal.category, taxonomy)}
           </span>
         </div>
 

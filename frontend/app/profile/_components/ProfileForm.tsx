@@ -45,6 +45,43 @@ function toNumber(value: string | null | undefined, fallback: number): number {
   return Number.isFinite(parsed) ? parsed : fallback;
 }
 
+export function dedupeLeavesByLabel(
+  leaves: { slug: string; label: string }[],
+): { slug: string; label: string }[] {
+  // Deduplicate by label (case-insensitive) to avoid showing Health twice
+  // when both health.general and health.supplement exist, and Pet Food twice
+  // when custom.pets-pet-food and pets.pet-food coexist.
+  const seen = new Map<string, { slug: string; label: string }>();
+  for (const c of leaves) {
+    const key = c.label.trim().toLowerCase();
+    if (!key) continue;
+    const existing = seen.get(key);
+    if (!existing) {
+      seen.set(key, c);
+    } else {
+      const isExistingCustom = existing.slug.startsWith('custom.');
+      const isNewCustom = c.slug.startsWith('custom.');
+      const isExistingGeneral = existing.slug.endsWith('.general');
+      const isNewGeneral = c.slug.endsWith('.general');
+      // Always prefer non-custom over custom, regardless of length
+      if (isExistingCustom && !isNewCustom) {
+        seen.set(key, c);
+      } else if (!isExistingCustom && isNewCustom) {
+        // keep existing canonical
+      } else if (isExistingGeneral && !isNewGeneral) {
+        // Prefer specific leaf (supplement) over generic general
+        seen.set(key, c);
+      } else if (!isExistingGeneral && isNewGeneral) {
+        // keep existing specific
+      } else if (c.slug.length < existing.slug.length) {
+        // For same tier, prefer shorter canonical (pets.pet-food vs custom.pets-pet-food)
+        seen.set(key, c);
+      }
+    }
+  }
+  return Array.from(seen.values());
+}
+
 /**
  * Persist the digest opt-in and timezone (§6.7).
  *
@@ -143,29 +180,7 @@ export function ProfileForm({ mode }: ProfileFormProps) {
           const data = await taxRes.json();
           const rawLeaves = (data.categories || []).filter((c: { parent: string | null }) => c.parent !== null);
           if (rawLeaves.length) {
-            // Deduplicate by label (case-insensitive) to avoid showing Health twice
-            // when both health.general and health.supplement exist, and Pet Food twice
-            // when custom.pets-pet-food and pets.pet-food coexist.
-            // Keep first slug per label, prefer canonical dotted slug over custom.* prefix.
-            const seen = new Map<string, { slug: string; label: string }>();
-            for (const c of rawLeaves as { slug: string; label: string }[]) {
-              const key = c.label.trim().toLowerCase();
-              if (!key) continue;
-              const existing = seen.get(key);
-              if (!existing) {
-                seen.set(key, c);
-              } else {
-                // Prefer canonical (non-custom) and shorter slug when duplicate label
-                const isExistingCustom = existing.slug.startsWith('custom.');
-                const isNewCustom = c.slug.startsWith('custom.');
-                if (isExistingCustom && !isNewCustom) {
-                  seen.set(key, c);
-                } else if (isExistingCustom === isNewCustom && c.slug.length < existing.slug.length) {
-                  seen.set(key, c);
-                }
-              }
-            }
-            const deduped = Array.from(seen.values());
+            const deduped = dedupeLeavesByLabel(rawLeaves as { slug: string; label: string }[]);
             // Show all leaves, including dynamic `custom.*` categories, not just the first 12.
             setCategoryOptions(deduped.map((c) => ({ id: c.slug, label: c.label })));
           }

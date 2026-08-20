@@ -163,7 +163,9 @@ export function FeedClient({
       );
       setAlertsCount(rows.length);
       setAlertsNewCount(newTotal);
-    } catch {}
+    } catch {
+      // alerts are optional – ignore fetch failures, keep previous count
+    }
   }
 
   function handleSave(id: string) {
@@ -332,7 +334,7 @@ export function FeedClient({
               </div>
             )
           ) : (
-            <DealsGrid deals={visible} onSave={handleSave} onOpen={handleOpen} />
+            <DealsGrid deals={visible} onSave={handleSave} onOpen={handleOpen} taxonomy={taxonomy} />
           )}
         </>
       ) : visible.length === 0 ? (
@@ -349,7 +351,7 @@ export function FeedClient({
               Boosted with <span className="font-semibold text-ink">people like you</span> · {similarUsers?.length ?? 0} similar users, {collabDealIds?.size ?? 0} collab candidates
             </p>
           )}
-          <DealsGrid deals={visible} onSave={handleSave} onOpen={handleOpen} />
+          <DealsGrid deals={visible} onSave={handleSave} onOpen={handleOpen} taxonomy={taxonomy} />
           {tab === "for_you" && cursor && (
             <div className="mt-6 flex justify-center">
               <button

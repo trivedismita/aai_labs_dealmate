@@ -23,44 +23,97 @@ from features.deals.backend.taxonomy_registry import (
 #: Words a user would actually type → the leaf slug they mean. Keyed on the
 #: phrase because "tv" must not match inside "tvs" by accident of substring.
 _CATEGORY_WORDS: dict[str, str] = {
-    "tv": "electronics.tv", "tvs": "electronics.tv", "television": "electronics.tv",
-    "oled tv": "electronics.tv", "laptop": "electronics.laptop",
-    "laptops": "electronics.laptop", "notebook": "electronics.laptop",
-    "macbook": "electronics.laptop", "headphone": "electronics.audio",
-    "headphones": "electronics.audio", "earbuds": "electronics.audio",
-    "speaker": "electronics.audio", "audio": "electronics.audio",
-    "phone": "electronics.phone", "iphone": "electronics.phone",
-    "smartphone": "electronics.phone", "watch": "electronics.wearable",
-    "smartwatch": "electronics.wearable", "wearable": "electronics.wearable",
-    "kitchen": "home.kitchen", "coffee": "home.kitchen", "kettle": "home.kitchen",
-    "blender": "home.kitchen", "cookware": "home.kitchen",
-    "furniture": "home.furniture", "desk": "home.furniture", "chair": "home.furniture",
-    "vacuum": "home.appliance", "appliance": "home.appliance",
-    "shoes": "apparel.shoes", "sneakers": "apparel.shoes", "trainers": "apparel.shoes",
-    "boots": "apparel.shoes", "console": "gaming.console", "switch": "gaming.console",
-    "playstation": "gaming.console", "xbox": "gaming.console",
-    "keyboard": "gaming.pc", "mouse": "gaming.pc", "gpu": "gaming.pc",
-    "game": "gaming.games", "games": "gaming.games",
-    "tent": "outdoors.camping", "camping": "outdoors.camping",
-    "backpack": "outdoors.camping", "treadmill": "outdoors.fitness",
-    "fitness": "outdoors.fitness", "luggage": "travel.luggage",
-    "suitcase": "travel.luggage", "carry-on": "travel.luggage",
-    "stroller": "baby.gear", "drill": "tools.power", "tools": "tools.power",
-    "skincare": "beauty.skincare", "tires": "auto.parts",
+    "tv": "electronics.tv",
+    "tvs": "electronics.tv",
+    "television": "electronics.tv",
+    "oled tv": "electronics.tv",
+    "laptop": "electronics.laptop",
+    "laptops": "electronics.laptop",
+    "notebook": "electronics.laptop",
+    "macbook": "electronics.laptop",
+    "headphone": "electronics.audio",
+    "headphones": "electronics.audio",
+    "earbuds": "electronics.audio",
+    "speaker": "electronics.audio",
+    "audio": "electronics.audio",
+    "phone": "electronics.phone",
+    "iphone": "electronics.phone",
+    "smartphone": "electronics.phone",
+    "watch": "electronics.wearable",
+    "smartwatch": "electronics.wearable",
+    "wearable": "electronics.wearable",
+    "kitchen": "home.kitchen",
+    "coffee": "home.kitchen",
+    "kettle": "home.kitchen",
+    "blender": "home.kitchen",
+    "cookware": "home.kitchen",
+    "furniture": "home.furniture",
+    "desk": "home.furniture",
+    "chair": "home.furniture",
+    "vacuum": "home.appliance",
+    "appliance": "home.appliance",
+    "shoes": "apparel.shoes",
+    "sneakers": "apparel.shoes",
+    "trainers": "apparel.shoes",
+    "boots": "apparel.shoes",
+    "console": "gaming.console",
+    "switch": "gaming.console",
+    "playstation": "gaming.console",
+    "xbox": "gaming.console",
+    "keyboard": "gaming.pc",
+    "mouse": "gaming.pc",
+    "gpu": "gaming.pc",
+    "game": "gaming.games",
+    "games": "gaming.games",
+    "tent": "outdoors.camping",
+    "camping": "outdoors.camping",
+    "backpack": "outdoors.camping",
+    "treadmill": "outdoors.fitness",
+    "fitness": "outdoors.fitness",
+    "luggage": "travel.luggage",
+    "suitcase": "travel.luggage",
+    "carry-on": "travel.luggage",
+    "stroller": "baby.gear",
+    "drill": "tools.power",
+    "tools": "tools.power",
+    "skincare": "beauty.skincare",
+    "tires": "auto.parts",
 }
 
 #: Phrasings that map onto an attribute slug the taxonomy already defines.
 _ATTRIBUTE_WORDS: dict[str, str] = {
-    "oled": "oled", "qled": "qled", "mini-led": "mini-led", "miniled": "mini-led",
-    "4k": "4k", "8k": "8k", "55 inch": "55-inch", "55-inch": "55-inch",
-    '55"': "55-inch", "65 inch": "65-inch", "65-inch": "65-inch", '65"': "65-inch",
-    "75 inch": "75-inch", "75-inch": "75-inch", '75"': "75-inch",
-    "120hz": "120hz-plus", "144hz": "120hz-plus", "240hz": "120hz-plus",
-    "high refresh": "120hz-plus", "wireless": "wireless", "bluetooth": "bluetooth",
-    "wifi 6": "wifi-6", "wifi-6": "wifi-6", "refurbished": "refurbished",
-    "refurb": "refurbished", "open box": "open-box", "open-box": "open-box",
-    "cordless": "cordless", "portable": "portable", "stackable": "stackable",
-    "smart tv": "smart-tv", "smart-tv": "smart-tv",
+    "oled": "oled",
+    "qled": "qled",
+    "mini-led": "mini-led",
+    "miniled": "mini-led",
+    "4k": "4k",
+    "8k": "8k",
+    "55 inch": "55-inch",
+    "55-inch": "55-inch",
+    '55"': "55-inch",
+    "65 inch": "65-inch",
+    "65-inch": "65-inch",
+    '65"': "65-inch",
+    "75 inch": "75-inch",
+    "75-inch": "75-inch",
+    '75"': "75-inch",
+    "120hz": "120hz-plus",
+    "144hz": "120hz-plus",
+    "240hz": "120hz-plus",
+    "high refresh": "120hz-plus",
+    "wireless": "wireless",
+    "bluetooth": "bluetooth",
+    "wifi 6": "wifi-6",
+    "wifi-6": "wifi-6",
+    "refurbished": "refurbished",
+    "refurb": "refurbished",
+    "open box": "open-box",
+    "open-box": "open-box",
+    "cordless": "cordless",
+    "portable": "portable",
+    "stackable": "stackable",
+    "smart tv": "smart-tv",
+    "smart-tv": "smart-tv",
 }
 
 #: Vague budget words. These become an ambiguity, never a silent number — a user
@@ -68,7 +121,11 @@ _ATTRIBUTE_WORDS: dict[str, str] = {
 #: why their alert stopped firing.
 _VAGUE_PRICE = ("cheap", "budget", "affordable", "inexpensive", "under a lot")
 #: Size words with no single answer in the taxonomy.
-_VAGUE_SIZE = {"big": ["65-inch", "75-inch"], "large": ["65-inch", "75-inch"], "small": ["55-inch"]}
+_VAGUE_SIZE = {
+    "big": ["65-inch", "75-inch"],
+    "large": ["65-inch", "75-inch"],
+    "small": ["55-inch"],
+}
 
 _CATEGORY_SLUGS = {c.slug for c in CATEGORIES}
 _ATTRIBUTE_SLUGS = {a.slug for a in ATTRIBUTES}
@@ -93,11 +150,15 @@ def parse_alert(
     ambiguities: list[Ambiguity] = []
 
     if categories is None:
-        category_values = [CategoryValue(c.slug, c.label, c.parent_slug) for c in CATEGORIES]
+        category_values = [
+            CategoryValue(c.slug, c.label, c.parent_slug) for c in CATEGORIES
+        ]
     else:
         category_values = categories
     if attributes is None:
-        attribute_values = [AttributeValue(a.slug, a.label, a.group_name) for a in ATTRIBUTES]
+        attribute_values = [
+            AttributeValue(a.slug, a.label, a.group_name) for a in ATTRIBUTES
+        ]
     else:
         attribute_values = attributes
     if brands is None:
@@ -120,7 +181,9 @@ def parse_alert(
                 Ambiguity(
                     token=raw.strip()[:60],
                     reason="No category could be inferred",
-                    suggestions=["Include a product category, such as books or pet supplies"],
+                    suggestions=[
+                        "Include a product category, such as books or pet supplies"
+                    ],
                 )
             )
 
@@ -160,7 +223,9 @@ def parse_alert(
     return parsed, confidence, ambiguities
 
 
-def _match_category(text: str, categories: list[CategoryValue]) -> tuple[str | None, float]:
+def _match_category(
+    text: str, categories: list[CategoryValue]
+) -> tuple[str | None, float]:
     for word in sorted(_CATEGORY_WORDS, key=len, reverse=True):
         if re.search(rf"(?<!\w){re.escape(word)}(?!\w)", text):
             return _CATEGORY_WORDS[word], 0.92
@@ -169,7 +234,9 @@ def _match_category(text: str, categories: list[CategoryValue]) -> tuple[str | N
         if category.parent is None:
             continue
         phrases.append((category.label.lower(), category.slug))
-        phrases.append((category.slug.rsplit(".", 1)[-1].replace("-", " "), category.slug))
+        phrases.append(
+            (category.slug.rsplit(".", 1)[-1].replace("-", " "), category.slug)
+        )
     for phrase, slug in sorted(phrases, key=lambda item: len(item[0]), reverse=True):
         if not phrase:
             continue
@@ -209,23 +276,47 @@ def _match_brand(text: str, brands: list[BrandValue]) -> str | None:
 def _infer_category(raw: str, attributes: list[str], brand: str | None) -> str | None:
     """Extract a conservative category phrase for a value outside the registry."""
     text = raw.lower()
-    text = re.sub(r"(?:under|below|less than|max|<=?)\s*\$?\s*[\d,]+(?:\.\d{1,2})?", " ", text)
+    text = re.sub(
+        r"(?:under|below|less than|max|<=?)\s*\$?\s*[\d,]+(?:\.\d{1,2})?", " ", text
+    )
     text = re.sub(r"\$\s*[\d,]+(?:\.\d{1,2})?", " ", text)
     for attribute in attributes:
-        text = re.sub(rf"(?<!\w){re.escape(attribute.replace('-', ' '))}(?!\w)", " ", text)
+        text = re.sub(
+            rf"(?<!\w){re.escape(attribute.replace('-', ' '))}(?!\w)", " ", text
+        )
         text = re.sub(rf"(?<!\w){re.escape(attribute)}(?!\w)", " ", text)
     if brand:
         text = re.sub(rf"(?<!\w){re.escape(brand.replace('-', ' '))}(?!\w)", " ", text)
     stop_words = frozenset(
         {
-            "an", "deal", "of", "find", "a", "deals", "any", "sale", "please",
-            "when", "the", "me", "cheap", "inexpensive", "with", "discount", "for",
-            "new", "alert", "good", "notify", "on", "alerts",
+            "a",
+            "an",
+            "alert",
+            "alerts",
+            "any",
+            "cheap",
+            "deal",
+            "deals",
+            "discount",
+            "find",
+            "for",
+            "good",
+            "inexpensive",
+            "me",
+            "new",
+            "notify",
+            "of",
+            "on",
+            "please",
+            "sale",
+            "the",
+            "when",
+            "with",
         }
-    ) | frozenset({"cheap", "inexpensive", "discount", "alert", "alerts", "notify", "please", "find", "me", "when", "deal", "deals", "sale", "good", "new", "for", "with", "on", "a", "an", "any", "the", "of"})
-    # The set above duplicates but ensure coverage
+    )
     words = [
-        w for w in re.findall(r"[a-z0-9]+(?:-[a-z0-9]+)?", text)
+        w
+        for w in re.findall(r"[a-z0-9]+(?:-[a-z0-9]+)?", text)
         if w not in stop_words and not w.isdigit()
     ]
     if not words:
@@ -235,7 +326,9 @@ def _infer_category(raw: str, attributes: list[str], brand: str | None) -> str |
 
 def _match_price(text: str) -> tuple[Decimal | None, float]:
     """`under $800`, `below 800`, `< 800`, or a bare `$800`."""
-    explicit = re.search(r"(?:under|below|less than|max|<=?)\s*\$?\s*([\d,]+(?:\.\d{1,2})?)", text)
+    explicit = re.search(
+        r"(?:under|below|less than|max|<=?)\s*\$?\s*([\d,]+(?:\.\d{1,2})?)", text
+    )
     if explicit:
         return _clamp(explicit.group(1)), 0.95
     bare = re.search(r"\$\s*([\d,]+(?:\.\d{1,2})?)", text)

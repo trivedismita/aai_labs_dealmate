@@ -105,7 +105,9 @@ def _check_csrf(
         raise APIError(ErrorCode.CSRF_FAILED, "CSRF token mismatch.")
 
 
-def _sync_profile_taxonomy(db: Session, payload: UpdateTasteProfileRequest) -> UpdateTasteProfileRequest:
+def _sync_profile_taxonomy(
+    db: Session, payload: UpdateTasteProfileRequest
+) -> UpdateTasteProfileRequest:
     categories: list[str] = []
     for value in payload.categories:
         try:
@@ -113,34 +115,60 @@ def _sync_profile_taxonomy(db: Session, payload: UpdateTasteProfileRequest) -> U
             if category_slug and category_slug not in categories:
                 categories.append(category_slug)
         except ValueError as exc:
-            raise APIError(ErrorCode.VALIDATION_FAILED, str(exc), field="categories") from exc
+            raise APIError(
+                ErrorCode.VALIDATION_FAILED, str(exc), field="categories"
+            ) from exc
     try:
         _, attributes = sync_taxonomy(db, None, payload.attributes)
     except ValueError as exc:
-        raise APIError(ErrorCode.VALIDATION_FAILED, str(exc), field="categories") from exc
+        raise APIError(
+            ErrorCode.VALIDATION_FAILED, str(exc), field="categories"
+        ) from exc
     # Validate brands/merchants against live DB (not seed)
-    brand_slugs = set(sa.select(Brand.slug).where(Brand.enabled.is_(True)).scalars(db).all()) if False else set()
-    # Use direct scalar query for brands/merchants
     try:
-        brand_slugs = set(db.scalars(sa.select(Brand.slug).where(Brand.enabled.is_(True))).all())
+        brand_slugs = set(
+            db.scalars(sa.select(Brand.slug).where(Brand.enabled.is_(True))).all()
+        )
     except Exception:
-        brand_slugs = BRAND_SLUGS
+        brand_slugs = set(BRAND_SLUGS)
     try:
-        merchant_ids = set(db.scalars(sa.select(Merchant.id).where(Merchant.enabled.is_(True))).all())
+        merchant_ids = set(
+            db.scalars(sa.select(Merchant.id).where(Merchant.enabled.is_(True))).all()
+        )
     except Exception:
-        merchant_ids = MERCHANT_IDS
+        merchant_ids = set(MERCHANT_IDS)
     for slug in payload.brands:
-        if slug.lower() not in {s.lower() for s in brand_slugs} and slug.lower() not in BRAND_SLUGS:
+        if (
+            slug.lower() not in {s.lower() for s in brand_slugs}
+            and slug.lower() not in BRAND_SLUGS
+        ):
             # Also check case-insensitive
             found = any(s.lower() == slug.lower() for s in brand_slugs)
             if not found:
-                raise APIError(ErrorCode.VALIDATION_FAILED, f"Unknown brand slug: {slug}", field="brands")
+                raise APIError(
+                    ErrorCode.VALIDATION_FAILED,
+                    f"Unknown brand slug: {slug}",
+                    field="brands",
+                )
     for slug in payload.merchants:
-        if slug.lower() not in {s.lower() for s in merchant_ids} and slug.lower() not in {m.lower() for m in MERCHANT_IDS}:
+        if slug.lower() not in {
+            s.lower() for s in merchant_ids
+        } and slug.lower() not in {m.lower() for m in MERCHANT_IDS}:
             found = any(s.lower() == slug.lower() for s in merchant_ids)
             if not found:
-                raise APIError(ErrorCode.VALIDATION_FAILED, f"Unknown merchant id: {slug}", field="merchants")
-    return payload.model_copy(update={"categories": categories, "attributes": attributes, "brands": [b.lower() for b in payload.brands], "merchants": [m.lower() for m in payload.merchants]})
+                raise APIError(
+                    ErrorCode.VALIDATION_FAILED,
+                    f"Unknown merchant id: {slug}",
+                    field="merchants",
+                )
+    return payload.model_copy(
+        update={
+            "categories": categories,
+            "attributes": attributes,
+            "brands": [b.lower() for b in payload.brands],
+            "merchants": [m.lower() for m in payload.merchants],
+        }
+    )
 
 
 def _validate_slugs(payload: UpdateTasteProfileRequest) -> None:
@@ -281,7 +309,8 @@ def put_taste(
         payload = _sync_profile_taxonomy(db, payload)
     except APIError:
         raise
-    except Exception as exc:
+    except ValueError as exc:
+        # Only taxonomy validation errors (empty values, slug creation failures) become 422
         raise APIError(ErrorCode.VALIDATION_FAILED, str(exc)) from exc
 
     try:

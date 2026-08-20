@@ -41,6 +41,7 @@ from features.deals.backend.schemas import (
     TaxonomyResponse,
 )
 from features.deals.backend.taxonomy_registry import (
+    _bump_version,
     attribute_slug_for,
     category_slug_for,
     read_taxonomy,
@@ -213,8 +214,6 @@ def create_category(
                 existing.label = label
             db.flush()
             # bump version manually via sync bump path
-            from features.deals.backend.taxonomy_registry import _bump_version
-
             _bump_version(db)
             db.flush()
             return CategoryOut(
@@ -258,8 +257,6 @@ def create_category(
         )
         db.add(cat)
         # bump version
-        from features.deals.backend.taxonomy_registry import _bump_version
-
         _bump_version(db)
         db.flush()
         return CategoryOut(slug=cat.slug, label=cat.label, parent=cat.parent_slug)
@@ -338,8 +335,6 @@ def update_category(
     if body.enabled is not None:
         row.enabled = body.enabled
 
-    from features.deals.backend.taxonomy_registry import _bump_version
-
     _bump_version(db)
     db.flush()
     return CategoryOut(slug=row.slug, label=row.label, parent=row.parent_slug)
@@ -390,8 +385,6 @@ def delete_category(
         row.enabled = False
         # optionally hard delete if not referenced
         # keep row for audit, just disable
-
-    from features.deals.backend.taxonomy_registry import _bump_version
 
     _bump_version(db)
     db.flush()
@@ -461,8 +454,6 @@ def create_attribute(
         existing.label = label
         existing.group_name = group
         db.flush()
-        from features.deals.backend.taxonomy_registry import _bump_version
-
         _bump_version(db)
         db.flush()
         return AttributeOut(
@@ -471,8 +462,6 @@ def create_attribute(
 
     attr = Attribute(slug=slug, label=label, group_name=group, enabled=True)
     db.add(attr)
-    from features.deals.backend.taxonomy_registry import _bump_version
-
     _bump_version(db)
     db.flush()
     return AttributeOut(slug=attr.slug, label=attr.label, group=attr.group_name)

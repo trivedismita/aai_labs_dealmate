@@ -35,7 +35,13 @@ from features.auth.backend.session import (
     SessionContext,
     check_csrf,
 )
-from features.deals.backend.models import CorrectionEvent, Deal, ExtractionRun, Merchant
+from features.deals.backend.models import (
+    Brand,
+    CorrectionEvent,
+    Deal,
+    ExtractionRun,
+    Merchant,
+)
 from features.deals.backend.service import (
     canonicalize_url,
     extract_deal_page,
@@ -111,38 +117,26 @@ def match_allowlist(db: Session, url: str) -> str | None:
 
 def get_or_create_external_merchant(db: Session, host: str) -> Merchant:
     """Create a merchant row for an external host, or return the existing one."""
-    # Derive a stable id from host: www.example.com -> example, example.com -> example
-    host = host.lower()
-    if host.startswith("www."):
-        host = host[4:]
-    # Use first label as id
-    merchant_id = host.split(".")[0] if "." in host else host
-    # Sanitize: keep alphanum + dash
+    domain = host.lower().strip()
+    if domain.startswith("www."):
+        domain = domain[4:]
+    merchant_id = domain.split(".")[0] if "." in domain else domain
     merchant_id = re.sub(r"[^a-z0-9-]", "-", merchant_id).strip("-") or "external"
-    # Try existing
     try:
         existing = db.get(Merchant, merchant_id)
         if existing is not None:
             return existing
-        # Also try by domain
-        existing = db.scalar(sa.select(Merchant).where(Merchant.domain == host))
+        existing = db.scalar(sa.select(Merchant).where(Merchant.domain == domain))
         if existing is not None:
             return existing
     except Exception:
         pass
-    # Create
     try:
-        domain = host
-        # For www.example.com original host may have www, keep domain as original host
-        # But we stripped www earlier; reconstruct domain
-        # Use the passed host param original? We have modified host, so use original lower
-        # Let's keep domain as original host string before id derivation
-        # For simplicity use host var
         merchant = Merchant(
             id=merchant_id,
-            name=host.title(),
-            domain=host,
-            url_patterns=[f"^https://(www[.])?{re.escape(host)}/.+"],
+            name=domain.title(),
+            domain=domain,
+            url_patterns=[f"^https://(www[.])?{re.escape(domain)}/.+"],
             trust_tier="known",
             enabled=True,
         )
@@ -150,16 +144,14 @@ def get_or_create_external_merchant(db: Session, host: str) -> Merchant:
         db.flush()
         return merchant
     except Exception:
-        # Fallback: return a transient Merchant-like object
-        m = Merchant(
+        return Merchant(
             id=merchant_id,
-            name=host,
-            domain=host,
+            name=domain,
+            domain=domain,
             url_patterns=[],
             trust_tier="known",
             enabled=True,
         )
-        return m
 
 
 @router.post("/validate-url")
@@ -452,21 +444,11 @@ def _apply_extraction(db: Session, deal: Deal) -> None:
             deal.attributes = result["attributes"]
         brand = result.get("brand")
         if brand:
-            # resolve brand slug
             try:
                 bs = re.sub(r"[^a-z0-9]+", "-", brand.lower()).strip("-")
-                # try to find existing brand
-                existing = db.get(
-                    __import__(
-                        "features.deals.backend.models", fromlist=["Brand"]
-                    ).Brand,
-                    bs,
-                )
-                if existing is None:
-                    # create transient brand? For test, just set slug
-                    deal.brand_slug = bs
-                else:
-                    deal.brand_slug = bs
+                existing = db.get(Brand, bs)
+                # Always set slug, even if brand row doesn't exist yet (will be created via sync later)
+                deal.brand_slug = bs
             except Exception:
                 deal.brand_slug = brand.lower()
         availability = result.get("availability")
@@ -771,132 +753,116 @@ def publish_deal(
     )
     db.flush()
 
-    # --- New: Auto-save published deal for submitting/publishing user as first preferred ---
-    # Requirement: "If submit section if user submit a new deal it should be added to our feed and saved as first prefer deal in feed page"
+    # --- Auto-save published deal for submitting/publishing user as first preferred ---
+    # Requirement: submit -> feed + saved as first preferred
+    # Use nested transaction (savepoint) so failure in side-effects does NOT rollback core publish fields
     try:
         if user is not None:
-            from features.feed.backend.models import BehavioralEvent, UserDealState
-
-            # Create or update UserDealState saved=True
-            existing_state = db.get(UserDealState, (user.id, deal.deal_id))
-            if existing_state is None:
-                state = UserDealState(
-                    user_id=user.id,
-                    deal_id=deal.deal_id,
-                    saved=True,
-                    voted=False,
-                    hidden=False,
-                    opened_at=None,
-                    updated_at=now,
-                )
-                db.add(state)
-            else:
-                existing_state.saved = True  # type: ignore
-                existing_state.updated_at = now  # type: ignore
-
-            # Record behavioral event for save (for collab + vector recompute)
-            # Use idempotent client_event_id derived from deal_id publish
             try:
-                ev = BehavioralEvent(
-                    user_id=user.id,
-                    deal_id=deal.deal_id,
-                    action="save",
-                    client_event_id=f"publish-save-{deal.deal_id}",
-                    occurred_at=now,
-                    created_at=now,
-                )
-                db.add(ev)
-            except Exception:
-                pass
-
-            db.flush()
-
-            # Auto-add category/attributes to taste profile if exists, else create minimal profile
-            try:
-                from features.profile.backend.models import TasteProfile
-                from features.profile.backend.embedding import (
-                    compute_explicit_vector,
-                    compute_taste_vector,
-                )
-                from backend.app.core.wire import utcnow
-
-                profile = db.get(TasteProfile, user.id)
-                if profile is not None:
-                    # Merge categories and attributes
-                    existing_cats = set(c.lower() for c in (profile.categories or []))
-                    new_cat = deal.category_slug.lower() if deal.category_slug else None
-                    added = False
-                    if new_cat and new_cat not in existing_cats:
-                        profile.categories = list(profile.categories or []) + [
-                            deal.category_slug
-                        ]  # type: ignore
-                        added = True
-                    existing_attrs = set(a.lower() for a in (profile.attributes or []))
-                    for attr in deal.attributes or []:
-                        if attr.lower() not in existing_attrs:
-                            profile.attributes = list(profile.attributes or []) + [attr]  # type: ignore
-                            existing_attrs.add(attr.lower())
-                            added = True
-                    if added:
-                        # recompute vectors
-                        explicit_vec = compute_explicit_vector(
-                            list(profile.categories or []),
-                            list(profile.attributes or []),
-                            list(profile.brands or []),
-                            list(profile.merchants or []),
-                            str(profile.price_min)
-                            if profile.price_min is not None
-                            else None,
-                            str(profile.price_max)
-                            if profile.price_max is not None
-                            else None,
-                            profile.currency,
-                            profile.budget_preference,
-                        )
-                        profile.explicit_vector = explicit_vec  # type: ignore
-                        profile.taste_vector = compute_taste_vector(explicit_vec, None)  # type: ignore
-                        profile.updated_at = utcnow()  # type: ignore
-                        profile.version = (profile.version or 0) + 1  # type: ignore
-                        db.flush()
-                else:
-                    # No profile yet: create minimal one with this category as seed for personalization,
-                    # so feed ranking will have at least this category and show deal first via custom boost
-                    # But keep onboarding_completed False so banner still shows; still categories present means personalized=True
-                    pass
-            except Exception:
-                # never break publish on profile sync failure
-                try:
-                    db.rollback()
-                    # re-fetch deal and re-apply publish fields after rollback? Instead just continue
-                    # Restore deal status manually to avoid losing publish
-                    db.execute(
-                        sa.update(Deal)
-                        .where(Deal.deal_id == deal.deal_id)
-                        .values(status="published", published_at=now, updated_at=now)
+                with db.begin_nested():
+                    from features.feed.backend.models import (
+                        BehavioralEvent,
+                        UserDealState,
                     )
-                    # need to re-add state
-                    from features.feed.backend.models import UserDealState as UDS
 
-                    if user is not None:
-                        es = db.get(UDS, (user.id, deal.deal_id))
-                        if es is None:
-                            db.add(
-                                UDS(
-                                    user_id=user.id,
-                                    deal_id=deal.deal_id,
-                                    saved=True,
-                                    updated_at=now,
-                                )
+                    existing_state = db.get(UserDealState, (user.id, deal.deal_id))
+                    if existing_state is None:
+                        db.add(
+                            UserDealState(
+                                user_id=user.id,
+                                deal_id=deal.deal_id,
+                                saved=True,
+                                voted=False,
+                                hidden=False,
+                                opened_at=None,
+                                updated_at=now,
                             )
-                            db.flush()
-                except Exception:
-                    pass
+                        )
+                    else:
+                        existing_state.saved = True  # type: ignore
+                        existing_state.updated_at = now  # type: ignore
+
+                    # Record behavioral event for collab/vector
+                    try:
+                        db.add(
+                            BehavioralEvent(
+                                user_id=user.id,
+                                deal_id=deal.deal_id,
+                                action="save",
+                                client_event_id=f"publish-save-{deal.deal_id}",
+                                occurred_at=now,
+                                created_at=now,
+                            )
+                        )
+                    except Exception:
+                        pass
+
+                    # Merge category/attrs into taste profile for personalization
+                    try:
+                        from features.profile.backend.models import TasteProfile
+                        from features.profile.backend.embedding import (
+                            compute_explicit_vector,
+                            compute_taste_vector,
+                        )
+                        from backend.app.core.wire import utcnow
+
+                        profile = db.get(TasteProfile, user.id)
+                        if profile is not None:
+                            existing_cats = set(
+                                c.lower() for c in (profile.categories or [])
+                            )
+                            new_cat = (
+                                deal.category_slug.lower()
+                                if deal.category_slug
+                                else None
+                            )
+                            added = False
+                            if new_cat and new_cat not in existing_cats:
+                                profile.categories = list(profile.categories or []) + [
+                                    deal.category_slug
+                                ]  # type: ignore
+                                added = True
+                            existing_attrs = set(
+                                a.lower() for a in (profile.attributes or [])
+                            )
+                            for attr in deal.attributes or []:
+                                if attr.lower() not in existing_attrs:
+                                    profile.attributes = list(
+                                        profile.attributes or []
+                                    ) + [attr]  # type: ignore
+                                    existing_attrs.add(attr.lower())
+                                    added = True
+                            if added:
+                                explicit_vec = compute_explicit_vector(
+                                    list(profile.categories or []),
+                                    list(profile.attributes or []),
+                                    list(profile.brands or []),
+                                    list(profile.merchants or []),
+                                    str(profile.price_min)
+                                    if profile.price_min is not None
+                                    else None,
+                                    str(profile.price_max)
+                                    if profile.price_max is not None
+                                    else None,
+                                    profile.currency,
+                                    profile.budget_preference,
+                                )
+                                profile.explicit_vector = explicit_vec  # type: ignore
+                                profile.taste_vector = compute_taste_vector(
+                                    explicit_vec, None
+                                )  # type: ignore
+                                profile.updated_at = utcnow()  # type: ignore
+                                profile.version = (profile.version or 0) + 1  # type: ignore
+                    except Exception:
+                        # Taste merge is best-effort, don't break savepoint for it
+                        pass
+            except Exception:
+                # Side-effects failed, but core publish (status, embedding, reviewed_by etc) already flushed
+                # and remains – nested rollback only undid the savepoint
+                pass
     except Exception:
-        # swallow - publish must succeed even if auto-save fails
-        try:
-            db.flush()
-        except Exception:
-            pass
+        # Never break publish – side-effects are best-effort
+        pass
 
     # §6.6: alerts are new_deals_only, so publish is the moment they can fire.
     from features.alerts.backend.matching import match_new_deal

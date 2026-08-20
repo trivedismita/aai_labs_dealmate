@@ -168,7 +168,7 @@ export function ForYouTabs({
                 const val = e.target.value;
                 if (val === "" || allowedCategories.has(val)) onCategoryChange(val);
               }}
-              className="h-8 max-w-[200px] rounded-full border border-border bg-white px-3 text-[13px] font-medium text-ink outline-none focus:border-fb"
+              className="h-8 max-w-[200px] rounded-full border border-border bg-white pl-3 pr-9 text-[13px] font-medium text-ink outline-none focus:border-fb"
             >
               <option value="">All categories</option>
               {categories.map((c) => (
@@ -185,7 +185,7 @@ export function ForYouTabs({
               const val = e.target.value;
               if (isValidSort(val)) onSortChange(val);
             }}
-            className="h-8 rounded-full border border-border bg-white px-3 text-[13px] font-medium text-ink outline-none focus:border-fb"
+            className="h-8 rounded-full border border-border bg-white pl-3 pr-9 text-[13px] font-medium text-ink outline-none focus:border-fb"
           >
             {SORT_OPTIONS.map((o) => (
               <option key={o.value} value={o.value}>

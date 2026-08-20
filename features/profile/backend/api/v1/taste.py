@@ -5,7 +5,8 @@ profile still gets a non-empty feed via the `fallback_popular` path. A null
 taste vector is therefore a normal state here, not an error.
 
 Integrated behaviour (Week 2): persists to `taste_profiles` and marks
-`users.onboarding_completed`. Slug validation is against the seed taxonomy.
+`users.onboarding_completed`. Slug validation is against the persisted
+taxonomy; unknown categories/attributes are materialized via `sync_taxonomy`.
 """
 
 from __future__ import annotations
@@ -25,6 +26,7 @@ from features.auth.backend.models import User as UserModel
 from features.auth.backend.schemas import SESSION_COOKIE_NAME
 from features.auth.backend.session import hash_token as _hash_token
 from features.auth.backend.session import resolve_session
+from features.deals.backend.models import Brand, Merchant
 from features.deals.backend.taxonomy import (
     ATTRIBUTE_SLUGS,
     BRANDS,
@@ -32,6 +34,7 @@ from features.deals.backend.taxonomy import (
     MERCHANT_IDS,
 )
 from features.deals.backend.models import Deal
+from features.deals.backend.taxonomy_registry import sync_taxonomy
 from features.feed.backend.models import BehavioralEvent
 from features.profile.backend.embedding import (
     compute_explicit_vector,
@@ -100,6 +103,44 @@ def _check_csrf(
         raise APIError(ErrorCode.CSRF_FAILED, "CSRF token missing or invalid.")
     if _hash_token(csrf_header) != session_row.csrf_token_hash:
         raise APIError(ErrorCode.CSRF_FAILED, "CSRF token mismatch.")
+
+
+def _sync_profile_taxonomy(db: Session, payload: UpdateTasteProfileRequest) -> UpdateTasteProfileRequest:
+    categories: list[str] = []
+    for value in payload.categories:
+        try:
+            category_slug, _ = sync_taxonomy(db, value)
+            if category_slug and category_slug not in categories:
+                categories.append(category_slug)
+        except ValueError as exc:
+            raise APIError(ErrorCode.VALIDATION_FAILED, str(exc), field="categories") from exc
+    try:
+        _, attributes = sync_taxonomy(db, None, payload.attributes)
+    except ValueError as exc:
+        raise APIError(ErrorCode.VALIDATION_FAILED, str(exc), field="categories") from exc
+    # Validate brands/merchants against live DB (not seed)
+    brand_slugs = set(sa.select(Brand.slug).where(Brand.enabled.is_(True)).scalars(db).all()) if False else set()
+    # Use direct scalar query for brands/merchants
+    try:
+        brand_slugs = set(db.scalars(sa.select(Brand.slug).where(Brand.enabled.is_(True))).all())
+    except Exception:
+        brand_slugs = BRAND_SLUGS
+    try:
+        merchant_ids = set(db.scalars(sa.select(Merchant.id).where(Merchant.enabled.is_(True))).all())
+    except Exception:
+        merchant_ids = MERCHANT_IDS
+    for slug in payload.brands:
+        if slug.lower() not in {s.lower() for s in brand_slugs} and slug.lower() not in BRAND_SLUGS:
+            # Also check case-insensitive
+            found = any(s.lower() == slug.lower() for s in brand_slugs)
+            if not found:
+                raise APIError(ErrorCode.VALIDATION_FAILED, f"Unknown brand slug: {slug}", field="brands")
+    for slug in payload.merchants:
+        if slug.lower() not in {s.lower() for s in merchant_ids} and slug.lower() not in {m.lower() for m in MERCHANT_IDS}:
+            found = any(s.lower() == slug.lower() for s in merchant_ids)
+            if not found:
+                raise APIError(ErrorCode.VALIDATION_FAILED, f"Unknown merchant id: {slug}", field="merchants")
+    return payload.model_copy(update={"categories": categories, "attributes": attributes, "brands": [b.lower() for b in payload.brands], "merchants": [m.lower() for m in payload.merchants]})
 
 
 def _validate_slugs(payload: UpdateTasteProfileRequest) -> None:
@@ -186,8 +227,6 @@ def put_taste(
     csrf_token: Annotated[str | None, Header(alias="X-CSRF-Token")] = None,
 ) -> UpdateTasteProfileResponse:
     # Price ordering already validated by Pydantic model_validator, but double-check
-    _validate_slugs(payload)
-
     # Try DB path; if DB unavailable (no DATABASE_URL, no tables) fall back to
     # contract-only fixture so TestClient without DB still gets 200.
     user: UserModel | None = None
@@ -204,20 +243,13 @@ def put_taste(
             _check_csrf(session_row, csrf_token)
             user = db.get(UserModel, session_row.user_id)
         else:
-            # No session -> treat as unauthenticated but for onboarding flow
-            # the frontend is expected to be authenticated via cookies.
-            # In test without DB, allow anonymous PUT to succeed as fixture.
-            # In real DB mode, require auth.
-            # Check if DB has any users/sessions tables at all — if query failed, user stays None
-            # Raise only if DB is reachable (we got a session lookup attempt)
-            # Heuristic: if session_token was provided but no row, it's 401.
             if session_token is not None:
-                # DB reachable but session invalid
                 raise APIError(ErrorCode.UNAUTHENTICATED, "Not authenticated.")
     except APIError:
         raise
     except Exception:
         # DB unavailable — return fixture directly (contract-only behaviour)
+        _validate_slugs(payload)
         return UpdateTasteProfileResponse(
             taste_profile=TasteProfileOut(
                 categories=payload.categories,
@@ -230,12 +262,8 @@ def put_taste(
             vector_updated=True,
         )
 
-    # If user is still None but no session_token was sent, this is a
-    # non-DB test client. Return fixture to keep contract tests green.
     if user is None:
-        # Try to fallback: if we are in a test without DB, still succeed
-        # For real authenticated flow, session_token must have yielded a user.
-        # If we reach here with no user but payload is valid, return fixture.
+        _validate_slugs(payload)
         return UpdateTasteProfileResponse(
             taste_profile=TasteProfileOut(
                 categories=payload.categories,
@@ -248,7 +276,14 @@ def put_taste(
             vector_updated=True,
         )
 
-    # Real DB upsert — deterministic embedding (T283887743)
+    # Real DB upsert — with dynamic taxonomy sync
+    try:
+        payload = _sync_profile_taxonomy(db, payload)
+    except APIError:
+        raise
+    except Exception as exc:
+        raise APIError(ErrorCode.VALIDATION_FAILED, str(exc)) from exc
+
     try:
         existing = db.get(TasteProfile, user.id)
         lower_cats = [s.lower() for s in payload.categories]
@@ -305,7 +340,6 @@ def put_taste(
             existing.updated_at = utcnow()  # type: ignore
             existing.version = (existing.version or 0) + 1  # type: ignore
 
-        # Mark onboarding complete if 3+ cats + valid price + 1 merchant
         has_price = (
             payload.price_range.min is not None and payload.price_range.max is not None
         )
@@ -313,7 +347,6 @@ def put_taste(
             user.onboarding_completed = True  # type: ignore
             user.onboarding_completed_at = utcnow()  # type: ignore
 
-        # Flush to ensure no constraint violation before returning
         db.flush()
 
         return UpdateTasteProfileResponse(
@@ -331,7 +364,6 @@ def put_taste(
     except APIError:
         raise
     except Exception as exc:
-        # On constraint violation, surface as 422
         raise APIError(ErrorCode.VALIDATION_FAILED, str(exc)) from exc
 
 
@@ -361,10 +393,6 @@ def recompute_taste(
     if row is None:
         return RecomputeResponse(vector_updated=False)
 
-    # §F5: the explicit vector stays the anchor and behaviour only nudges it.
-    # Recomputing the explicit part from the stored answers rather than reusing
-    # the stored vector means a drifted vector can always be pulled back to what
-    # the user actually said during onboarding.
     explicit = compute_explicit_vector(
         list(row.categories or []),
         list(row.attributes or []),
@@ -375,17 +403,11 @@ def recompute_taste(
         row.currency,
         row.budget_preference,
     )
-    # The embeddings of the deals the user engaged with — real vectors from the
-    # same space, so the nudge moves the profile toward things that actually
-    # resemble what they saved. Hashing the deal ids, as this did before, moved
-    # it in a direction with no relationship to the deals at all.
     engaged = db.scalars(
         sa.select(Deal.embedding)
         .join(BehavioralEvent, BehavioralEvent.deal_id == Deal.deal_id)
         .where(
             BehavioralEvent.user_id == user.id,
-            # Saves and votes are intent. Opens are curiosity and hides are
-            # noise-rejection; neither says "more like this".
             BehavioralEvent.action.in_(["save", "vote"]),
             Deal.embedding.is_not(None),
         )

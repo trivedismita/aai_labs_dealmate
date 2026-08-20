@@ -45,7 +45,7 @@ from __future__ import annotations
 
 import math
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 from decimal import Decimal
 
 import sqlalchemy as sa
@@ -108,6 +108,13 @@ W_POPULARITY = 0.25
 #: match and an attribute match: strong enough to surface a semantically close
 #: deal the taxonomy missed, not strong enough to outrank an explicit choice.
 W_SIMILARITY = 3.0
+#: Own submission boost — user's own published deals appear first as "first prefer deal"
+#: Requirement: "If submit section if user submit a new deal it should be added to our feed and saved as first prefer deal in feed page"
+W_OWN_SUBMISSION = 100.0
+#: Saved deal extra (on top of tier) to order within saved tier
+W_SAVED_BOOST = 5.0
+#: Just-published recency boost for very recent own deals (within 1 hour)
+W_RECENT_OWN = 50.0
 
 #: Placement tiers, applied before score. The ordering encodes how *explicit*
 #: the user was, which is a stronger signal than anything inferred:
@@ -358,7 +365,26 @@ def load_feed(
             deal, _merchant, sim = row
             base = _score(deal, taste, sim)
             collab = boost_map.get(deal.deal_id, 0.0)
-            return base + collab
+            own_boost = 0.0
+            if (
+                user is not None
+                and deal.submitted_by_user_id is not None
+                and deal.submitted_by_user_id == user.id
+            ):
+                own_boost = W_OWN_SUBMISSION
+                if deal.published_at is not None:
+                    try:
+                        pub = deal.published_at
+                        if pub.tzinfo is None:
+                            pub = pub.replace(tzinfo=timezone.utc)
+                        if datetime.now(timezone.utc) - pub < timedelta(hours=1):
+                            own_boost += W_RECENT_OWN
+                    except Exception:
+                        pass
+                # Saved own deal gets extra within same tier (saved)
+                if deal.deal_id in pinned_ids:
+                    own_boost += W_SAVED_BOOST
+            return base + collab + own_boost
     else:
         # The skipped-onboarding path. Engagement, not recency: a brand-new deal
         # nobody has touched is a worse first impression than a week-old one
@@ -371,7 +397,27 @@ def load_feed(
         # count would have drowned the boost the moment a deal passed a few
         # dozen saves.
         def _rank_score(row) -> float:
-            return _engagement(row[0]) + boost_map.get(row[0].deal_id, 0.0)
+            deal = row[0]
+            base = _engagement(deal) + boost_map.get(deal.deal_id, 0.0)
+            own_boost = 0.0
+            if (
+                user is not None
+                and deal.submitted_by_user_id is not None
+                and deal.submitted_by_user_id == user.id
+            ):
+                own_boost = W_OWN_SUBMISSION * 2
+                if deal.published_at is not None:
+                    try:
+                        pub = deal.published_at
+                        if pub.tzinfo is None:
+                            pub = pub.replace(tzinfo=timezone.utc)
+                        if datetime.now(timezone.utc) - pub < timedelta(hours=1):
+                            own_boost += W_RECENT_OWN * 2
+                    except Exception:
+                        pass
+                if deal.deal_id in pinned_ids:
+                    own_boost += W_SAVED_BOOST
+            return base + own_boost
 
     def _tier(deal_id: uuid.UUID) -> int:
         if deal_id in pinned_ids:

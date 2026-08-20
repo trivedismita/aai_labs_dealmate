@@ -15,18 +15,31 @@ export async function fetchFeed(opts: {
   cursor?: string | null;
   limit?: number;
   simulateFallback?: boolean;
+  q?: string | null;
 }): Promise<FeedResponse> {
-  const { cursor = null, limit = PAGE_SIZE, simulateFallback = false } = opts;
+  const { cursor = null, limit = PAGE_SIZE, simulateFallback = false, q = null } = opts;
 
   // Simulate network latency so loading states are visible in dev.
   await new Promise((r) => setTimeout(r, 250));
 
+  // Filter by keyword search on title when q is provided (mock path) — multi-keyword AND
+  let filtered = MOCK_DEALS;
+  if (q && q.trim()) {
+    const keywords = q.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    if (keywords.length > 0) {
+      filtered = MOCK_DEALS.filter((d) => {
+        const titleLower = d.title.toLowerCase();
+        return keywords.every((kw) => titleLower.includes(kw));
+      });
+    }
+  }
+
   const start = cursor ? Number(cursor) : 0;
-  const page = MOCK_DEALS.slice(start, start + limit).map((d) =>
+  const page = filtered.slice(start, start + limit).map((d) =>
     // Spec §F4: on the fallback path, why_for_you is null on every card.
     simulateFallback ? { ...d, why_for_you: null } : d,
   );
-  const next = start + limit < MOCK_DEALS.length ? String(start + limit) : null;
+  const next = start + limit < filtered.length ? String(start + limit) : null;
 
   return {
     personalization: simulateFallback ? "fallback_popular" : "taste_vector",
@@ -40,11 +53,13 @@ export async function fetchFeedFromApi(opts: {
   cursor?: string | null;
   limit?: number;
   cookieHeader?: string;
+  q?: string | null;
 }): Promise<FeedResponse | null> {
   try {
     const params = new URLSearchParams();
     if (opts.cursor) params.set("cursor", opts.cursor);
     if (opts.limit) params.set("limit", String(opts.limit));
+    if (opts.q && opts.q.trim()) params.set("q", opts.q.trim());
     const url = buildApiUrl(`/v1/feed${params.toString() ? "?" + params.toString() : ""}`);
     const headers: Record<string, string> = {};
     if (opts.cookieHeader) headers["Cookie"] = opts.cookieHeader;

@@ -15,7 +15,7 @@ import uuid
 from typing import Annotated
 
 import sqlalchemy as sa
-from fastapi import APIRouter, Depends, status
+from fastapi import APIRouter, Depends, Query, status
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
 
@@ -84,10 +84,15 @@ def get_feed(
     db: Annotated[Session, Depends(get_session)],
     cursor: Cursor = None,
     limit: Limit = DEFAULT_LIMIT,
+    q: str | None = Query(
+        default=None,
+        max_length=200,
+        description="Keyword search on deal title (case-insensitive substring)",
+    ),
 ) -> FeedResponse:
     _, user = context
     try:
-        feed = load_feed(db, user, limit=limit, cursor=cursor)
+        feed = load_feed(db, user, limit=limit, cursor=cursor, q=q)
     except Exception:
         return _fixture_feed()
 

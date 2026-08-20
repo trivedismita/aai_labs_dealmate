@@ -687,6 +687,23 @@ paths:
       tags:
       - deals
       summary: List Deals
+      description: 'Newest-created deals first, keyset-paged on `(created_at, deal_id)`.
+
+
+        Keyset rather than an offset (§6.0): ingestion inserts continuously, so by
+
+        the time a client asks for page two an offset has shifted underneath it and
+
+        would repeat the rows the new inserts pushed down.
+
+
+        `created_at` alone is not a stable key — one ingest run commits a whole
+
+        feed''s worth of rows, and duplicate timestamps are routine in this table.
+
+        `deal_id` breaks the tie so a page boundary can never land inside a group of
+
+        equal timestamps and drop the rest of it.'
       operationId: list_deals_v1_deals_get
       parameters:
       - name: limit
@@ -696,6 +713,16 @@ paths:
           type: integer
           default: 20
           title: Limit
+      - name: cursor
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          description: Opaque keyset cursor from the previous page's `next_cursor`.
+          title: Cursor
+        description: Opaque keyset cursor from the previous page's `next_cursor`.
       responses:
         '200':
           description: Successful Response

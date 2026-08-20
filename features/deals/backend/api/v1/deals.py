@@ -26,6 +26,8 @@ import sqlalchemy as sa
 from fastapi import APIRouter, Depends, Header, HTTPException, Response, status
 from sqlalchemy.orm import Session
 
+from backend.app.core.errors import APIError, ErrorCode
+from backend.app.core.pagination import Cursor, decode_cursor, encode_cursor
 from backend.app.core.wire import rfc3339
 from backend.app.db.session import get_session
 from features.auth.backend.models import User as UserModel
@@ -360,16 +362,58 @@ def list_saved(
 
 
 @router.get("")
-def list_deals(db: Annotated[Session, Depends(get_session)], limit: int = 20):
-    rows = db.execute(
+def list_deals(
+    db: Annotated[Session, Depends(get_session)],
+    limit: int = 20,
+    cursor: Cursor = None,
+):
+    """Newest-created deals first, keyset-paged on `(created_at, deal_id)`.
+
+    Keyset rather than an offset (§6.0): ingestion inserts continuously, so by
+    the time a client asks for page two an offset has shifted underneath it and
+    would repeat the rows the new inserts pushed down.
+
+    `created_at` alone is not a stable key — one ingest run commits a whole
+    feed's worth of rows, and duplicate timestamps are routine in this table.
+    `deal_id` breaks the tie so a page boundary can never land inside a group of
+    equal timestamps and drop the rest of it.
+    """
+    page_size = min(limit, 50)
+
+    query = (
         sa.select(Deal, Merchant)
         .join(Merchant, Merchant.id == Deal.merchant_id)
-        .order_by(Deal.created_at.desc())
-        .limit(min(limit, 50))
-    ).all()
+        .order_by(Deal.created_at.desc(), Deal.deal_id.desc())
+    )
+
+    after = _deals_cursor(cursor)
+    if after is not None:
+        # Row-value comparison, so the tie-break is part of the seek itself
+        # rather than a second filter over the equal-timestamp block.
+        query = query.where(sa.tuple_(Deal.created_at, Deal.deal_id) < after)
+
+    # One row beyond the page answers "is there more" without a second COUNT
+    # query, and without reporting a next_cursor that leads to an empty page.
+    rows = db.execute(query.limit(page_size + 1)).all()
+    has_more = len(rows) > page_size
+    rows = rows[:page_size]
+
+    next_cursor = None
+    if has_more and rows:
+        last_deal, _ = rows[-1]
+        next_cursor = encode_cursor(
+            {
+                # Full precision, not rfc3339() — that truncates to whole
+                # seconds, which would fold distinct rows onto one cursor
+                # position and skip every row sharing the boundary second.
+                "ts": last_deal.created_at.isoformat(),
+                "id": str(last_deal.deal_id),
+            }
+        )
+
     return {
         "deals": [_deal_payload(deal, merchant) for deal, merchant in rows],
-        "next_cursor": None,
+        "next_cursor": next_cursor,
     }
 
 
@@ -914,6 +958,35 @@ def _load(db: Session, deal_id: uuid.UUID) -> tuple[Deal, Merchant]:
     if row is None:
         raise _fail("NOT_FOUND", "Deal not found", 404)
     return row[0], row[1]
+
+
+def _deals_cursor(cursor: str | None) -> tuple[datetime, uuid.UUID] | None:
+    """Decode a `list_deals` keyset position, or None to start at the newest row.
+
+    A malformed cursor is rejected rather than silently restarting the scan: a
+    client that pages with a corrupted token should hear about it, not receive
+    page one again and loop forever.
+    """
+    payload = decode_cursor(cursor)
+    if not payload:
+        return None
+
+    try:
+        seen_at = datetime.fromisoformat(str(payload.get("ts")))
+        deal_id = uuid.UUID(str(payload.get("id")))
+    except (TypeError, ValueError) as exc:
+        raise APIError(
+            ErrorCode.VALIDATION_FAILED,
+            "Cursor is not valid. Restart pagination without a cursor.",
+            field="cursor",
+        ) from exc
+
+    # `created_at` is timestamptz; comparing it against a naive value would
+    # raise in the driver rather than return a wrong page, but assume UTC to
+    # match how rfc3339() reads naive timestamps elsewhere.
+    if seen_at.tzinfo is None:
+        seen_at = seen_at.replace(tzinfo=timezone.utc)
+    return seen_at, deal_id
 
 
 def _deal_payload(deal: Deal, merchant: Merchant) -> dict:

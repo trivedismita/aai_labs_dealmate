@@ -319,9 +319,56 @@ def _ingest_feed_body(
     for env in envs:
         guid = (env.get("external_id") or env.get("url") or "")[:500]
 
-        # Level 1: guid dedup
+        # Level 1: guid dedup — with remediation for existing NULL/low-res images
+        # PR #35 fixed new ingests but left old rows NULL in RDS because deploy only runs alembic.
+        # On AWS, those rows stay broken until backfilled. This path makes the next scheduled
+        # ingest.yml run (every 15m) heal them: if we now can extract a high-res image for a guid
+        # we've seen before, update the existing deal if its image is missing or low-res.
         if guid in existing_guids:
             result.skipped_guid += 1
+            try:
+                existing_deal = db.execute(
+                    sa.select(Deal)
+                    .where(Deal.source_guid == guid, Deal.source_feed_id == feed_id)
+                    .limit(1)
+                ).scalar_one_or_none()
+                if existing_deal:
+                    # Re-normalize with high-res upgrade
+                    new_img = _normalize_image_url(env.get("image_url"))
+                    if new_img:
+                        # Upgrade if existing is NULL or low-res (contains 125x125, 300x300, ?resize, w=800)
+                        old = existing_deal.image_key or ""
+                        is_low_res = (
+                            not existing_deal.image_key
+                            or "125x125" in old
+                            or "200x200" in old
+                            or "300x300" in old
+                            or "resize=" in old
+                            or "w=800" in old
+                        )
+                        if is_low_res or not old:
+                            existing_deal.image_key = new_img
+                            existing_deal.image_source_url = new_img
+                            try:
+                                from backend.app.db.enums import ImageStatus
+
+                                existing_deal.image_status = ImageStatus.PENDING
+                            except Exception:
+                                existing_deal.image_status = "pending"
+                            # Use high-res dimensions if we upgraded
+                            if (
+                                "600x600" in new_img
+                                or "w=1200" in new_img
+                                or "?" not in new_img
+                            ):
+                                existing_deal.image_width = 600
+                                existing_deal.image_height = 600
+                            else:
+                                existing_deal.image_width = 300
+                                existing_deal.image_height = 300
+            except Exception:
+                # Never fail the poll because of backfill
+                pass
             continue
 
         # Level 2: fingerprint dedup (cross-feed)

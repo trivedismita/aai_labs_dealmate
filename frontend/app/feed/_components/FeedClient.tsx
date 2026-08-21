@@ -13,6 +13,7 @@ import { DealsGrid } from "./DealsGrid";
 import { ForYouTabs } from "./ForYouTabs";
 import { OnboardingBanner, EmptyState } from "./FeedStates";
 import { AlertsTab } from "./AlertsTab";
+import { SubmitDealModal } from "./SubmitDealModal";
 import { listAlerts, getLastViewed, listAlertMatches, computeNewCount } from "../_lib/alertsApi";
 
 interface FeedClientProps {
@@ -52,6 +53,7 @@ export function FeedClient({
   const [alertsNewCount, setAlertsNewCount] = useState(0);
   const [similarUsers, setSimilarUsers] = useState<SimilarUser[] | null>(null);
   const [collabDealIds, setCollabDealIds] = useState<Set<string> | null>(null);
+  const [submitOpen, setSubmitOpen] = useState(false);
 
   const refetchFeed = useCallback(async () => {
     const apiFeed = await fetchFeedFromApi({});
@@ -366,7 +368,10 @@ export function FeedClient({
         }}
         onSortChange={setSortBy}
         onCategoryChange={setCategory}
+        onSubmitClick={() => setSubmitOpen(true)}
       />
+
+      <SubmitDealModal open={submitOpen} onClose={() => setSubmitOpen(false)} onPublished={() => void refetchFeed()} />
 
       {tab === "alerts" ? (
         <AlertsTab

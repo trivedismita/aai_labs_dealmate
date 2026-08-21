@@ -6,7 +6,7 @@ export const dynamic = 'force-dynamic';
 export default function AlertsPage() {
   return (
     <div className="min-h-screen">
-      <AppHeader active="alerts" />
+      <AppHeader />
 
       <main className="mx-auto w-full max-w-[1280px] px-4 py-6 md:px-6 md:py-8">
         <div className="max-w-[960px]">

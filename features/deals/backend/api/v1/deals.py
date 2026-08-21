@@ -309,9 +309,40 @@ def _create_draft(
     return deal
 
 
-def _title_from(product_key: str) -> str:
-    """A placeholder the stub overwrites. Derived from the URL rather than
-    hardcoded so two submissions are visibly different while extracting."""
+def _title_from(product_key: str, canonical_url: str | None = None) -> str:
+    """
+    A placeholder the stub overwrites. Derived from the URL rather than
+    hardcoded so two submissions are visibly different while extracting.
+
+    Enhanced: if product_key looks like an ASIN (B0...), try to extract
+    descriptive slug from canonical_url's path for better LLM category analysis.
+    """
+    # If product_key looks like Amazon ASIN, try to get descriptive part from URL
+    is_asin_like = bool(
+        __import__("re").fullmatch(
+            r"(?:B0[A-Z0-9]{6,}|[A-Z0-9]{10})", product_key.upper()
+        )
+        or len(product_key) <= 4
+    )
+    if is_asin_like and canonical_url:
+        try:
+            from features.deals.backend.service import _title_from_url
+
+            title_from_url = _title_from_url(canonical_url)
+            if (
+                title_from_url
+                and title_from_url.lower() != product_key.lower()
+                and "deal" not in title_from_url.lower()
+                or len(title_from_url) > len(product_key)
+            ):
+                # Use URL-derived title if more meaningful
+                if len(title_from_url) > 4 and not title_from_url.lower().startswith(
+                    "b0"
+                ):
+                    return title_from_url[:300]
+        except Exception:
+            pass
+
     cleaned = product_key.replace("-", " ").replace("_", " ").strip()
     return (cleaned[:300] or "Untitled deal").title()
 
@@ -489,12 +520,29 @@ def _apply_extraction(db: Session, deal: Deal) -> None:
         brand = result.get("brand")
         if brand:
             try:
-                bs = re.sub(r"[^a-z0-9]+", "-", brand.lower()).strip("-")
-                existing = db.get(Brand, bs)
-                # Always set slug, even if brand row doesn't exist yet (will be created via sync later)
-                deal.brand_slug = bs
+                from features.deals.backend.category_classifier import (
+                    ensure_brand_in_db,
+                )
+
+                bs = ensure_brand_in_db(brand)
+                if bs:
+                    deal.brand_slug = bs
+                else:
+                    deal.brand_slug = None
             except Exception:
-                deal.brand_slug = brand.lower()
+                deal.brand_slug = None
+            except Exception:
+                try:
+                    if db.get(Brand, brand.lower()) is not None:
+                        deal.brand_slug = brand.lower()
+                    else:
+                        deal.brand_slug = None
+                except Exception:
+                    try:
+                        db.rollback()
+                    except Exception:
+                        pass
+                    deal.brand_slug = None
         availability = result.get("availability")
         if availability:
             deal.availability = availability
@@ -540,25 +588,66 @@ def _apply_extraction(db: Session, deal: Deal) -> None:
     db.add(run)
     db.flush()
 
-    # Fallback no longer returns a fixture product — derive from URL so every
-    # external URL extracts distinct, recognizable information.
-    fallback_title = _title_from(deal.product_key)
+    # Fallback – derive from URL so every external URL extracts distinct, recognizable info.
+    # Now with LLM-aware category + attribute + brand analysis.
+    fallback_title = _title_from(deal.product_key, deal.canonical_url)
     deal.title = fallback_title
     deal.price_current = Decimal("0.00")
     deal.price_list = None
-    # Derive category from title so multivitamin etc don't become electronics
     try:
         from features.deals.backend.service import _infer_category
+        from features.deals.backend.category_classifier import (
+            enhanced_attribute_extraction,
+            enhanced_brand_extraction,
+        )
         from features.deals.backend.taxonomy_registry import sync_taxonomy as _sync_tax
 
-        guessed = _infer_category(fallback_title, None)
+        # Enhanced extraction ensures correct fields populated even in fallback
+        inferred_brand = enhanced_brand_extraction(fallback_title, None, None)
+        inferred_attrs = enhanced_attribute_extraction(fallback_title, None, None)
+        guessed = _infer_category(
+            fallback_title, None, None, inferred_brand, inferred_attrs
+        )
+
         # sync to ensure custom category exists
-        resolved_cat, _ = _sync_tax(db, guessed, [])
+        resolved_cat, resolved_attrs = _sync_tax(db, guessed, inferred_attrs)
         deal.category_slug = resolved_cat or guessed or "electronics.tv"
+        deal.attributes = resolved_attrs or inferred_attrs or []
+        if inferred_brand:
+            try:
+                from features.deals.backend.category_classifier import (
+                    ensure_brand_in_db,
+                )
+
+                bs = ensure_brand_in_db(inferred_brand)
+                if bs:
+                    # Verify it exists in current session
+                    try:
+                        if db.get(Brand, bs) is not None:
+                            deal.brand_slug = bs
+                        else:
+                            # Try to fetch after separate creation committed
+                            # Expire and re-get
+                            try:
+                                db.expire_all()
+                            except Exception:
+                                pass
+                            if db.get(Brand, bs) is not None:
+                                deal.brand_slug = bs
+                            else:
+                                deal.brand_slug = None
+                    except Exception:
+                        deal.brand_slug = bs  # Assume exists after ensure
+                else:
+                    deal.brand_slug = None
+            except Exception:
+                deal.brand_slug = None
+        else:
+            deal.brand_slug = None
     except Exception:
         deal.category_slug = "electronics.tv"
-    deal.brand_slug = None
-    deal.attributes = []
+        deal.brand_slug = None
+        deal.attributes = []
     deal.availability = "unknown"
     deal.extraction_run_id = run.run_id
     deal.extracted_at = _now()
@@ -990,6 +1079,10 @@ def _deals_cursor(cursor: str | None) -> tuple[datetime, uuid.UUID] | None:
 
 
 def _deal_payload(deal: Deal, merchant: Merchant) -> dict:
+    """
+    Payload for poll endpoint – now includes attributes and brand to ensure
+    correct fields are visible to the modal preview (LLM-aware extraction).
+    """
     return {
         "deal_id": str(deal.deal_id),
         "title": deal.title,
@@ -1000,6 +1093,9 @@ def _deal_payload(deal: Deal, merchant: Merchant) -> dict:
             "currency": deal.price_currency,
         },
         "category": deal.category_slug,
+        "attributes": list(deal.attributes or []),
+        "brand_slug": deal.brand_slug,
+        "description": getattr(deal, "description", None),
         "canonical_url": deal.canonical_url,
         "fingerprint": deal.fingerprint,
         "status": deal.status,

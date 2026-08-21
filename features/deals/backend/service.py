@@ -373,18 +373,42 @@ def extract_fields_from_html(html_text: str, base_url: str) -> dict[str, Any]:
         m_img = re.search(r'<img[^>]+src="([^"]+)"', html_text, re.IGNORECASE)
         if m_img:
             fields["image_source_url"] = _https_url(m_img.group(1), base_url)
-    fields["category"] = _infer_category(
-        fields.get("title", ""), metadata.get("category")
-    )
+
+    # Brand – enhanced inference from title if missing
+    raw_brand = metadata.get("brand")
+    if raw_brand:
+        fields["brand"] = raw_brand
+    else:
+        try:
+            from features.deals.backend.category_classifier import (
+                enhanced_brand_extraction,
+            )
+
+            inferred_brand = enhanced_brand_extraction(
+                fields.get("title", ""), fields.get("description"), None
+            )
+            if inferred_brand:
+                fields["brand"] = inferred_brand
+        except Exception:
+            pass
+
+    # Attributes – comprehensive
     fields["attributes"] = _infer_attributes(
         fields.get("title", ""),
         fields.get("description"),
         metadata.get("attributes") or [],
     )
+
+    # Category – LLM-aware based on product name
+    fields["category"] = _infer_category(
+        fields.get("title", ""),
+        metadata.get("category"),
+        description=fields.get("description"),
+        brand=fields.get("brand"),
+        attributes=fields.get("attributes"),
+    )
+
     fields["availability"] = _availability(metadata.get("availability"))
-    for k in ["brand"]:
-        if metadata.get(k):
-            fields[k] = metadata.get(k)
     if "price_current" not in fields and metadata.get("price_current"):
         p = _decimal(metadata.get("price_current"))
         if p is not None:
@@ -520,13 +544,51 @@ def extract_deal_page(
         and price_list <= price_current
     ):
         price_list = None
-    category = _infer_category(title, _clean_text(metadata.get("category")))
+
+    # Enhanced brand inference from title if metadata missing
+    raw_brand = _clean_text(metadata.get("brand")) or None
+    try:
+        from features.deals.backend.category_classifier import enhanced_brand_extraction
+
+        brand = enhanced_brand_extraction(title, description, raw_brand)
+    except Exception:
+        brand = raw_brand
+
+    # Attributes – comprehensive extraction (colors, storage, etc.)
     attributes = _infer_attributes(title, description, metadata.get("attributes") or [])
+
+    # Category – LLM-aware analysis based on product name, description, brand, attributes
+    declared_cat = _clean_text(metadata.get("category"))
+    category = _infer_category(title, declared_cat, description, brand, attributes)
+
     availability = _availability(metadata.get("availability"))
 
+    # Improved confidence scoring based on analysis source
     title_confidence = 0.93 if metadata.get("title") else 0.45
     price_confidence = 0.94 if price_current is not None else 0.15
-    category_confidence = 0.85 if metadata.get("category") else 0.65
+
+    # Category confidence: higher if matched via keywords/brand/LLM vs fallback
+    try:
+        from features.deals.backend.category_classifier import classify_category
+
+        cat_result = classify_category(
+            title, description, declared_cat, brand, attributes, use_llm=False
+        )
+        # Map source to confidence boost
+        if cat_result.source == "llm":
+            category_confidence = 0.93
+        elif cat_result.source in ("brand", "attribute"):
+            category_confidence = 0.88
+        elif cat_result.source == "heuristic" and cat_result.confidence > 0.7:
+            category_confidence = 0.85
+        elif cat_result.source == "embedding":
+            category_confidence = 0.72
+        else:
+            category_confidence = (
+                0.65 if metadata.get("category") else max(0.55, cat_result.confidence)
+            )
+    except Exception:
+        category_confidence = 0.85 if metadata.get("category") else 0.65
 
     field_confidence = {
         "merchant.id": 0.99,
@@ -535,6 +597,7 @@ def extract_deal_page(
         "price.currency": 0.99,
         "category": category_confidence,
         "attributes": 0.82 if attributes else 0.35,
+        "brand": 0.9 if brand else 0.4,
         "expiry": 0.0,
     }
     if price_list is not None:
@@ -555,6 +618,16 @@ def extract_deal_page(
             "source": "page",
             "snippet": str(metadata.get("category"))[:200],
         }
+    if attributes:
+        evidence["attributes"] = {
+            "source": "analysis",
+            "snippet": ", ".join(attributes[:5]),
+        }
+    if brand:
+        evidence["brand"] = {
+            "source": "analysis" if not metadata.get("brand") else "page",
+            "snippet": brand,
+        }
 
     overall = min(0.99, title_confidence, price_confidence)
 
@@ -565,7 +638,7 @@ def extract_deal_page(
         "price_list": price_list,
         "category": category,
         "attributes": attributes,
-        "brand": _clean_text(metadata.get("brand")) or None,
+        "brand": brand,
         "image_source_url": _https_url(metadata.get("image_url"), final_url),
         "availability": availability,
         "field_confidence": field_confidence,
@@ -805,7 +878,60 @@ def _validate_fetch_url(url: str, merchant_domain: str) -> None:
         raise ValueError("Blocked private host")
 
 
-def _infer_category(title: str, declared_category: str | None) -> str:
+def _infer_category(
+    title: str,
+    declared_category: str | None,
+    description: str | None = None,
+    brand: str | None = None,
+    attributes: Iterable[Any] | None = None,
+) -> str:
+    """
+    LLM-aware category inference.
+
+    Uses CategoryClassifier which combines:
+    - Declared category scoring
+    - Brand → category mapping
+    - Attribute → category mapping
+    - Token overlap + embedding similarity (agent analysis)
+    - Optional LLM (Kimi/OpenAI) when KIMI_API_KEY + EXTRACTION_STUB=0 + LLM_CLASSIFIER_ENABLED=1
+
+    This ensures when we extract deals it populates correct category based on product name.
+    """
+    try:
+        from features.deals.backend.category_classifier import classify_category
+
+        # Determine if we should attempt LLM
+        use_llm = False
+        try:
+            import os
+
+            if os.getenv("KIMI_API_KEY") or os.getenv("OPENAI_API_KEY"):
+                if os.getenv("LLM_CLASSIFIER_ENABLED", "0").lower() in {
+                    "1",
+                    "true",
+                    "yes",
+                    "on",
+                }:
+                    use_llm = True
+                # Also respect extraction_stub flag: if stub=0 and key present, allow LLM
+                elif os.getenv("EXTRACTION_STUB", "1") == "0":
+                    use_llm = True
+        except Exception:
+            use_llm = False
+
+        result = classify_category(
+            product_name=title,
+            description=description,
+            declared_category=declared_category,
+            brand=brand,
+            attributes=attributes,
+            use_llm=use_llm,
+        )
+        return result.slug
+    except Exception:
+        # Fallback to original heuristic if classifier fails for any reason
+        pass
+
     if declared_category and declared_category.strip():
         cat = declared_category.strip()
         parts = re.split(r"\s*(?:>|/|\\||›|:)\s*", cat)
@@ -816,7 +942,6 @@ def _infer_category(title: str, declared_category: str | None) -> str:
                     for needle in needles:
                         if needle.strip().lower() in candidate.lower():
                             return category
-                # If declared category is explicit, keep it – it will become custom.* via sync_taxonomy
                 return candidate
         return cat
     lowered = f" {title.lower()} "
@@ -824,9 +949,6 @@ def _infer_category(title: str, declared_category: str | None) -> str:
         for needle in needles:
             if needle.strip().lower() in lowered:
                 return category
-    # Fallback: derive a meaningful category from the title itself so new categories
-    # like multivitamin are added to the taxonomy instead of defaulting to electronics.
-    # This is the fix for "multivitamin shows as electronics".
     fallback = _fallback_category_from_title(title)
     if fallback:
         return fallback
@@ -922,6 +1044,27 @@ def _fallback_category_from_title(title: str) -> str | None:
 def _infer_attributes(
     title: str, description: str | None, structured_attributes: Iterable[Any]
 ) -> list[str]:
+    """
+    Enhanced attribute extraction – ensures correct fields populated.
+
+    Uses LLM-aware analysis when possible (via category_classifier.enhanced_attribute_extraction)
+    that extracts:
+    - Base discoverable phrases (noise cancelling, waterproof, etc.)
+    - Sizes (55-inch, 65-inch, etc.)
+    - Capacities (128GB, 1TB), RAM, resolution, refresh rate
+    - Colors, materials, apparel sizes
+    - Preserves structured attributes from JSON-LD/OpenGraph
+    """
+    try:
+        from features.deals.backend.category_classifier import (
+            enhanced_attribute_extraction,
+        )
+
+        return enhanced_attribute_extraction(title, description, structured_attributes)
+    except Exception:
+        # Fallback to original simple logic
+        pass
+
     found: list[str] = []
     for attr in structured_attributes:
         if isinstance(attr, str) and attr:
@@ -987,6 +1130,12 @@ def _clean_text(value: Any) -> str:
 
 
 def _title_from_url(url: str) -> str:
+    """
+    Extract human-readable title from URL path.
+
+    Enhanced to handle ASINs robustly and prefer descriptive slugs
+    for better LLM category analysis.
+    """
     parsed = urlparse(url)
     parts = [p for p in parsed.path.split("/") if p]
     ignore = frozenset({"gp", "products", "site", "product", "p", "ip", "dp"})
@@ -995,15 +1144,37 @@ def _title_from_url(url: str) -> str:
         lowered = part.lower()
         if lowered in ignore:
             return False
-        if re.fullmatch(r"(?:b0[a-z0-9]{8}|a-\d+|[a-f0-9]{20,})", lowered):
+        # ASIN-like: B0 followed by 6+ alnum, or 10-char alnum uppercase, or typical Amazon ID patterns
+        if re.fullmatch(r"b0[a-z0-9]{6,}", lowered):
+            return False
+        if (
+            re.fullmatch(r"[a-z0-9]{10}", lowered)
+            and lowered[0] == "b"
+            and lowered[1] == "0"
+        ):
+            return False
+        if re.fullmatch(r"[A-Z0-9]{10}", part):
+            # Could be ASIN if starts with B0
+            if part.upper().startswith("B0"):
+                return False
+        if re.fullmatch(r"(?:a-\d+|[a-f0-9]{20,})", lowered):
             return False
         if not re.search(r"[a-z]", lowered):
+            return False
+        # Too short and likely not descriptive
+        if len(part) < 4:
             return False
         return True
 
     candidates = [p for p in parts if useful(p)]
     if candidates:
-        candidate = candidates[-1]
+        # Prefer longest descriptive candidate with most words / dashes
+        # This ensures "Nike-Air-Force-1-Running-Shoes" beats short slugs
+        def score_candidate(c: str) -> int:
+            # More dashes and longer = more descriptive
+            return len(c) + c.count("-") * 5 + c.count("_") * 3
+
+        candidate = max(candidates, key=score_candidate)
         cleaned = unquote(candidate).replace("-", " ").replace("_", " ").strip()
         cleaned = " ".join(w.capitalize() for w in cleaned.split())
         if cleaned:

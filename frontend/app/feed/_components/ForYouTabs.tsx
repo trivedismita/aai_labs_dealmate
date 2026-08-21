@@ -14,6 +14,7 @@ interface ForYouTabsProps {
   onTabChange: (tab: FeedTab) => void;
   onSortChange: (sort: SortBy) => void;
   onCategoryChange: (category: string) => void;
+  onSubmitClick?: () => void;
   /** Search query for deal name keywords — only shown on for_you tab */
   searchQuery?: string;
   onSearchChange?: (q: string) => void;
@@ -53,6 +54,7 @@ export function ForYouTabs({
   onTabChange,
   onSortChange,
   onCategoryChange,
+  onSubmitClick,
   searchQuery = "",
   onSearchChange,
 }: ForYouTabsProps) {
@@ -61,7 +63,7 @@ export function ForYouTabs({
 
   return (
     <div className="mb-5 flex flex-wrap items-center gap-3">
-      {/* Left side: tabs + search box immediately to the right of Alerts */}
+      {/* Left side: tabs + Submit in same tablist, search box immediately to the right of Alerts */}
       <div className="flex flex-wrap items-center gap-2">
         <div role="tablist" aria-label="Feed tabs" className="flex flex-wrap items-center gap-2">
           {TABS.map((tab) => {
@@ -101,9 +103,20 @@ export function ForYouTabs({
               </button>
             );
           })}
+
+          {/* Submit — lives in the same tablist, next to Alerts, opens modal */}
+          <button
+            type="button"
+            onClick={() => onSubmitClick?.()}
+            aria-label="Submit a deal"
+            className="glass glass-edge flex items-center gap-1.5 whitespace-nowrap rounded-full border border-fb/20 bg-fb-light px-4 py-[7px] text-[13px] font-semibold text-fb transition hover:border-fb/40 hover:bg-fb/10"
+          >
+            <span aria-hidden="true" className="text-[14px] leading-none">+</span>
+            Submit
+          </button>
         </div>
 
-        {/* Search box — aligned left, just right of Alerts button, only on For You page */}
+        {/* Search box — aligned left, just right of Alerts+Submit, only on For You page */}
         {active === "for_you" && onSearchChange && (
           <div className="relative">
             <span

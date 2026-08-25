@@ -8,7 +8,8 @@ import { AppHeader } from "../../components/AppHeader";
 
 export const dynamic = "force-dynamic";
 
-const TAB_PARAMS = new Set<FeedTab>(["for_you", "following", "saved", "alerts"]);
+// Following hidden for now
+const TAB_PARAMS = new Set<FeedTab>(["for_you", "saved", "alerts"]);
 
 export default async function FeedPage({ searchParams }: PageProps<"/feed">) {
   const requestedTab = (await searchParams).tab;

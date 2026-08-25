@@ -15,12 +15,27 @@ confidence so the review UI never shows an unrelated fixture product.
 
 from __future__ import annotations
 
+import html
 import re
 import uuid
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
 from typing import Annotated, Any
 from urllib.parse import urlparse
+
+
+def _unescape_recursive(s: str | None) -> str | None:
+    if not s:
+        return s
+    prev = None
+    cur = s
+    for _ in range(3):
+        if cur == prev:
+            break
+        prev = cur
+        cur = html.unescape(cur)
+    return cur
+
 
 import sqlalchemy as sa
 from fastapi import APIRouter, Depends, Header, HTTPException, Response, status
@@ -490,8 +505,9 @@ def _apply_extraction(db: Session, deal: Deal) -> None:
                 result["attributes"] = resolved_attrs
         except Exception:
             pass
-        # Use extracted fields
-        deal.title = result.get("title") or deal.title
+        # Use extracted fields – unescape HTML entities (e.g. &quot; -> ")
+        raw_title = result.get("title")
+        deal.title = _unescape_recursive(raw_title) if raw_title else deal.title
         # price handling
         pc = result.get("price_current")
         if isinstance(pc, Decimal):
@@ -1085,7 +1101,7 @@ def _deal_payload(deal: Deal, merchant: Merchant) -> dict:
     """
     return {
         "deal_id": str(deal.deal_id),
-        "title": deal.title,
+        "title": _unescape_recursive(deal.title) or deal.title,
         "merchant": {"id": merchant.id, "name": merchant.name},
         "price": {
             "current": _money(deal.price_current),

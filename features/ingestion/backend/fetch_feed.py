@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Dealmate RSS ingestion prototype — fetch feeds and wrap items in the raw-item envelope."""
 
+import html
 import ipaddress
 import json
 import re
@@ -10,6 +11,20 @@ import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
+
+
+def _unescape_recursive(s: str | None) -> str | None:
+    if not s:
+        return s
+    prev = None
+    cur = s
+    for _ in range(3):
+        if cur == prev:
+            break
+        prev = cur
+        cur = html.unescape(cur)
+    return cur
+
 
 UA = "DealmateBot/0.1 (+https://dealmate.internal/about)"
 MAX_RESPONSE_BYTES = 2 * 1024 * 1024  # 2MB cap to prevent OOM
@@ -214,7 +229,10 @@ def first_img(*html_blobs):
 
 def text(element, path):
     node = element.find(path, NS)
-    return node.text.strip() if node is not None and node.text else None
+    if node is None or not node.text:
+        return None
+    raw = node.text.strip()
+    return _unescape_recursive(raw)
 
 
 def _extract_item_media_urls(item_el) -> list[str]:

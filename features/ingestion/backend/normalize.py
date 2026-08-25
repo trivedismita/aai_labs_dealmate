@@ -11,6 +11,7 @@ Money is always a decimal STRING on the wire (§6.0). No floats.
 from __future__ import annotations
 
 import hashlib
+import html
 import re
 import urllib.parse
 import uuid
@@ -18,6 +19,25 @@ from datetime import timezone
 from typing import Any
 
 import email.utils
+
+
+def _unescape_html_recursive(s: str, max_iter: int = 3) -> str:
+    """Decode HTML entities recursively to handle double-encoded feeds.
+
+    Some RSS feeds emit &amp;quot; which needs two passes: &amp;quot; -> &quot; -> ".
+    Loop up to max_iter times until stable.
+    """
+    if not s:
+        return s
+    prev = None
+    cur = s
+    for _ in range(max_iter):
+        if cur == prev:
+            break
+        prev = cur
+        cur = html.unescape(cur)
+    return cur
+
 
 # --------------------------------------------------------------------------- #
 # Minimal local copies of enums/wire types to avoid import cycle during proto.
@@ -318,10 +338,10 @@ def normalize_envelope(
     merchant = _merchant_from_envelope(env)
     merchant_conf = 0.95 if merchant["trust_tier"] == "verified" else 0.6
 
-    # prices
-    title = env.get("title") or ""
-    summary = env.get("summary_html") or ""
-    content = env.get("content_html") or ""
+    # prices — unescape HTML entities first (e.g. &quot; -> " and &amp;quot; -> ")
+    title = _unescape_html_recursive(env.get("title") or "")
+    summary = _unescape_html_recursive(env.get("summary_html") or "")
+    content = _unescape_html_recursive(env.get("content_html") or "")
 
     # Heuristic: first $ in title = current price. If 2 prices in summary, cheaper = current, higher = list.
     price_blobs = [title, summary, content]

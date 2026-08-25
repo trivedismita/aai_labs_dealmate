@@ -1124,7 +1124,15 @@ def _clean_text(value: Any) -> str:
         return ""
     s = str(value)
     s = re.sub(r"<[^>]+>", " ", s)
-    s = html.unescape(s)
+    # Decode HTML entities recursively: feeds sometimes double-encode as &amp;quot; -> &quot; -> "
+    prev = None
+    cur = s
+    for _ in range(3):
+        if cur == prev:
+            break
+        prev = cur
+        cur = html.unescape(cur)
+    s = cur
     s = " ".join(s.split())
     return s[:2000]
 

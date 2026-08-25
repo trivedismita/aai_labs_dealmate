@@ -599,6 +599,40 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
+  /v1/taxonomy/attributes/suggest:
+    get:
+      tags:
+      - taxonomy
+      summary: AI suggested attributes based on selected categories
+      description: 'Returns attributes relevant to the given categories. Uses top-level relevance map
+        plus leaf overrides to simulate AI: e.g., electronics.tv suggests panel/resolution/size attributes.
+        Refreshes when top-level category selection changes.'
+      operationId: suggest_attributes_v1_taxonomy_attributes_suggest_get
+      parameters:
+      - name: categories
+        in: query
+        required: false
+        schema:
+          type: string
+          description: Comma-separated category slugs, e.g. electronics.tv,gaming.console or any custom
+            like my-custom
+          default: ''
+          title: Categories
+        description: Comma-separated category slugs, e.g. electronics.tv,gaming.console or any custom
+          like my-custom
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SuggestAttributesResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
   /v1/merchants:
     get:
       tags:
@@ -3346,6 +3380,30 @@ components:
 
 
         Privacy: only display_name + overlap, never email or raw vector.'
+    SuggestAttributesResponse:
+      properties:
+        categories:
+          items:
+            type: string
+          type: array
+          title: Categories
+          description: Input categories used for suggestion
+        suggested_attributes:
+          items:
+            $ref: '#/components/schemas/AttributeOut'
+          type: array
+          title: Suggested Attributes
+          description: AI suggested attributes based on categories
+        reason:
+          type: string
+          title: Reason
+          description: Why these attributes were suggested
+      type: object
+      required:
+      - categories
+      - suggested_attributes
+      - reason
+      title: SuggestAttributesResponse
     TasteProfileOut:
       properties:
         version:

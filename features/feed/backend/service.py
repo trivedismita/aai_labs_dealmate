@@ -43,6 +43,7 @@ shape.
 
 from __future__ import annotations
 
+import html
 import math
 import uuid
 from datetime import datetime, timezone, timedelta
@@ -50,6 +51,20 @@ from decimal import Decimal
 
 import sqlalchemy as sa
 from sqlalchemy.orm import Session
+
+
+def _unescape_html_recursive(s: str | None) -> str | None:
+    if not s:
+        return s
+    prev = None
+    cur = s
+    for _ in range(3):
+        if cur == prev:
+            break
+        prev = cur
+        cur = html.unescape(cur)
+    return cur
+
 
 from backend.app.core.pagination import decode_cursor, encode_cursor
 from backend.app.core.security import sanitize_why_for_you
@@ -587,8 +602,10 @@ def to_feed_deal(
         deal_id=deal.deal_id,
         canonical_url=deal.canonical_url,
         status=deal.status,
-        title=deal.title,
-        description=deal.description,
+        title=_unescape_html_recursive(deal.title) or deal.title,
+        description=_unescape_html_recursive(deal.description)
+        if deal.description
+        else deal.description,
         brand=deal.brand_slug,
         image_url=image_url_for(deal),
         image_width=deal.image_width,

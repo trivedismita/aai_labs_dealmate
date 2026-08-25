@@ -49,6 +49,7 @@ EXPECTED_OPERATIONS = {
     ("put", "/v1/taxonomy/categories/{slug}"),
     ("delete", "/v1/taxonomy/categories/{slug}"),
     ("get", "/v1/taxonomy/attributes"),
+    ("get", "/v1/taxonomy/attributes/suggest"),
     ("post", "/v1/taxonomy/attributes"),
     ("get", "/v1/merchants"),
     # §6.3 Deals
@@ -495,6 +496,7 @@ def test_unbuilt_endpoints_are_marked_contract_only():
         "GET /v1/merchants",
         "GET /v1/taxonomy",
         "GET /v1/taxonomy/attributes",
+        "GET /v1/taxonomy/attributes/suggest",
         "GET /v1/taxonomy/categories",
         "GET /v1/users/me",
         "GET /v1/users/me/similar",

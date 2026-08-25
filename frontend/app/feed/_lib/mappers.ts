@@ -3,6 +3,51 @@ import type { CanonicalDeal, DealUI } from "./types";
 // Canonical deal JSON v1 (API spec §3) -> DealUI.
 // Only this file knows wire format: decimal strings, RFC3339, gating rules.
 
+function decodeHtmlEntities(input: string): string {
+  if (!input || !input.includes("&")) return input;
+  // Fast path for common entities without DOM
+  const entities: Record<string, string> = {
+    "&quot;": '"',
+    "&#34;": '"',
+    "&apos;": "'",
+    "&#39;": "'",
+    "&amp;": "&",
+    "&lt;": "<",
+    "&gt;": ">",
+    "&nbsp;": " ",
+  };
+  let decoded = input;
+  // Decode recursively to handle &amp;quot; -> &quot; -> "
+  for (let i = 0; i < 3; i++) {
+    let next = decoded;
+    // numeric decimal &#123;
+    next = next.replace(/&#(\d+);/g, (_m, code: string) => {
+      const n = Number(code);
+      return Number.isFinite(n) ? String.fromCharCode(n) : _m;
+    });
+    // numeric hex &#x....
+    next = next.replace(/&#x([0-9a-fA-F]+);/g, (_m, hex: string) => {
+      const n = parseInt(hex, 16);
+      return Number.isFinite(n) ? String.fromCharCode(n) : _m;
+    });
+    // named
+    next = next.replace(/&(quot|apos|amp|lt|gt|nbsp|#34|#39);/g, (m) => entities[m] ?? m);
+    if (next === decoded) break;
+    decoded = next;
+  }
+  // If still has entities and we're in browser, use textarea trick for full coverage
+  if (decoded.includes("&") && typeof document !== "undefined") {
+    try {
+      const ta = document.createElement("textarea");
+      ta.innerHTML = decoded;
+      return ta.value;
+    } catch {
+      // fallback
+    }
+  }
+  return decoded;
+}
+
 export function mapCanonicalToDealUI(d: CanonicalDeal): DealUI {
   // Expiry text computed once at the boundary so SSR and hydration agree.
   const expiryLabel =
@@ -25,7 +70,7 @@ export function mapCanonicalToDealUI(d: CanonicalDeal): DealUI {
   return {
     id: d.deal_id,
     url: safeUrl,
-    title: d.title.slice(0, 300),
+    title: decodeHtmlEntities(d.title).slice(0, 300),
     imageUrl: d.image_url,
     imageWidth: d.image_width,
     imageHeight: d.image_height,

@@ -511,98 +511,60 @@ _AI_ATTR_RELEVANCE: dict[str, list[str]] = {
         "portable",
         "stackable",
         "wireless",
-        "refurbished",
-        "open-box",
         "bluetooth",
         "stainless-steel",
         "steel",
+        "black",
     ],
     "outdoors": [
         "wireless",
         "bluetooth",
         "portable",
         "cordless",
-        "refurbished",
-        "open-box",
         "stackable",
         "lightweight",
         "stainless-steel",
+        "black",
     ],
     "tools": [
         "cordless",
         "portable",
-        "wireless",
-        "bluetooth",
-        "refurbished",
-        "open-box",
         "stackable",
         "stainless-steel",
         "steel",
-    ],
-    "apparel": [
-        "refurbished",
-        "open-box",
-        "portable",
-        "black",
-        "leather",
-        "lightweight",
-    ],
-    "baby": [
-        "portable",
-        "refurbished",
-        "open-box",
-        "wireless",
-        "cordless",
-        "lightweight",
-        "black",
-    ],
-    "grocery": ["refurbished", "open-box", "portable"],
-    "beauty": [
-        "portable",
-        "wireless",
-        "refurbished",
-        "open-box",
-        "cordless",
         "black",
         "lightweight",
     ],
+    "apparel": ["black", "leather", "lightweight", "portable"],
+    "baby": ["portable", "lightweight", "black", "cordless"],
+    "grocery": ["portable", "black"],
+    "beauty": ["portable", "lightweight", "black"],
     "auto": [
         "wireless",
         "bluetooth",
         "portable",
-        "refurbished",
-        "open-box",
         "cordless",
         "stainless-steel",
         "steel",
         "black",
         "20-inch",
+        "lightweight",
     ],
     "travel": [
         "portable",
-        "wireless",
-        "bluetooth",
-        "refurbished",
-        "open-box",
-        "stackable",
-        "cordless",
         "lightweight",
         "black",
         "leather",
+        "stackable",
+        "cordless",
+        "20-inch",
     ],
-    "health": [
-        "portable",
-        "refurbished",
-        "open-box",
-        "lightweight",
-        "stainless-steel",
-        "black",
-    ],
-    "pets": ["portable", "refurbished", "open-box", "cordless", "lightweight", "black"],
-    "custom": [],  # custom -> generic only (AI can't infer specific TV attrs)
+    "health": ["portable", "lightweight", "black", "stainless-steel"],
+    "pets": ["portable", "lightweight", "black", "cordless"],
+    "custom": [],
 }
 
-# Detailed leaf-level overrides for more precise AI suggestions
+# Detailed leaf-level overrides for more precise AI suggestions (LLM-guided, no TV attrs for health)
 _AI_ATTR_LEAF_OVERRIDES: dict[str, list[str]] = {
     "electronics.tv": [
         "oled",
@@ -615,124 +577,108 @@ _AI_ATTR_LEAF_OVERRIDES: dict[str, list[str]] = {
         "65-inch",
         "75-inch",
         "smart-tv",
-        "refurbished",
-        "open-box",
+        "wireless",
+        "bluetooth",
+        "noise-cancelling",
     ],
     "electronics.laptop": [
         "4k",
         "wireless",
         "bluetooth",
         "wifi-6",
-        "refurbished",
-        "open-box",
         "portable",
+        "lightweight",
+        "black",
     ],
     "electronics.audio": [
         "wireless",
         "bluetooth",
-        "refurbished",
-        "open-box",
+        "noise-cancelling",
         "portable",
+        "black",
     ],
     "electronics.phone": [
         "wireless",
         "bluetooth",
         "wifi-6",
-        "refurbished",
-        "open-box",
         "portable",
+        "black",
+        "lightweight",
     ],
     "electronics.wearable": [
         "wireless",
         "bluetooth",
-        "refurbished",
-        "open-box",
         "portable",
+        "black",
+        "lightweight",
     ],
-    "gaming.console": [
+    "gaming.console": ["4k", "8k", "120hz-plus", "wireless", "bluetooth", "black"],
+    "gaming.pc": [
         "4k",
-        "8k",
-        "120hz-plus",
         "wireless",
         "bluetooth",
-        "refurbished",
+        "wifi-6",
+        "black",
+        "lightweight",
+        "portable",
     ],
-    "gaming.pc": ["4k", "wireless", "bluetooth", "wifi-6", "refurbished", "open-box"],
-    "gaming.games": ["refurbished", "open-box", "portable"],
+    "gaming.games": ["portable", "black"],
     "home.kitchen": [
         "cordless",
         "portable",
-        "refurbished",
-        "open-box",
         "stainless-steel",
-    ],
-    "home.furniture": [
-        "stackable",
-        "portable",
-        "refurbished",
-        "open-box",
+        "steel",
         "black",
-        "leather",
+        "lightweight",
     ],
+    "home.furniture": ["stackable", "portable", "black", "leather", "lightweight"],
     "home.appliance": [
         "cordless",
         "portable",
         "wireless",
-        "refurbished",
         "stainless-steel",
-    ],
-    "apparel.shoes": [
-        "portable",
-        "refurbished",
-        "open-box",
+        "steel",
         "black",
-        "leather",
-        "lightweight",
     ],
+    "apparel.shoes": ["black", "leather", "lightweight", "portable"],
     "tools.power": [
         "cordless",
         "portable",
-        "refurbished",
-        "open-box",
         "stainless-steel",
         "steel",
-    ],
-    "health.supplement": [
-        "portable",
-        "lightweight",
-        "stainless-steel",
         "black",
-        "refurbished",
-        "open-box",
+        "lightweight",
     ],
-    "pets.pet-food": ["portable", "lightweight", "refurbished", "open-box"],
-    "beauty.skincare": ["portable", "lightweight", "black", "refurbished", "open-box"],
+    "health.supplement": ["portable", "lightweight", "black", "stainless-steel"],
+    "health.general": ["portable", "lightweight", "black"],
+    "pets.pet-food": ["portable", "lightweight", "black"],
+    "pets.general": ["portable", "lightweight", "black"],
+    "beauty.skincare": ["portable", "lightweight", "black"],
     "auto.parts": [
         "stainless-steel",
         "steel",
         "20-inch",
         "black",
-        "refurbished",
-        "open-box",
         "portable",
+        "lightweight",
     ],
     "travel.luggage": [
         "portable",
         "lightweight",
         "black",
         "leather",
-        "refurbished",
-        "open-box",
         "stackable",
+        "20-inch",
     ],
-    "baby.gear": [
+    "baby.gear": ["portable", "lightweight", "black", "cordless"],
+    "outdoors.camping": [
         "portable",
         "lightweight",
-        "cordless",
         "black",
-        "refurbished",
-        "open-box",
+        "cordless",
+        "stainless-steel",
     ],
+    "grocery.pantry": ["portable", "black"],
 }
 
 
@@ -756,10 +702,16 @@ def _llm_suggest_attributes(
         prompt = (
             f"You are a taxonomy AI for a deals site. Given selected categories: [{cat_str}], "
             f"and allowed attribute slugs: [{allowed_str}], suggest which attributes are semantically relevant. "
-            f"Rules: For health, avoid TV-specific like oled,qled,4k,55-inch. For electronics.tv, suggest panel/resolution/size. "
-            f"For custom/free-form, suggest only generic like refurbished, open-box, portable, lightweight, black. "
+            f"Rules: "
+            f"- For health (supplement, skincare, etc): AVOID tv/panel/resolution/size (oled,qled,mini-led,4k,8k,55-inch,smart-tv) "
+            f"and connectivity (bluetooth,wifi-6,wireless) and condition (refurbished,open-box) unless truly relevant — "
+            f"suggest only portable, lightweight, black, stainless-steel, steel if relevant. "
+            f"- For electronics.tv: suggest panel/resolution/size (oled,qled,4k,55-inch...). "
+            f"- For gaming: suggest wireless,bluetooth,4k,120hz,portable but NOT hardcover,leather,steel. "
+            f"- For custom/free-form unknown: suggest only generic portable,lightweight,black (no TV-specific). "
             f"Return JSON with keys: suggested (list of slugs from allowed list) and reason (short string). "
-            f"Only return slugs from allowed list, no new slugs. Keep suggested 3-10 items, prefer specific over generic, but always include refurbished/open-box if relevant."
+            f"Only return slugs from allowed list, no new slugs. Keep suggested 2-8 items, prefer specific over generic. "
+            f"Be precise: health should NOT get bluetooth,wifi-6,smart-tv,oeld,4k,hardcover,steel etc."
         )
 
         body = _json.dumps(
@@ -853,18 +805,11 @@ def suggest_attributes(
         else []
     )
     if not raw_cats:
-        # No category selected -> return all as fallback, with reason
+        # No category selected -> return empty, per UX request: attributes only show when category selected
         return SuggestAttributesResponse(
             categories=[],
-            suggested_attributes=[
-                AttributeOut(
-                    slug=a.slug,
-                    label=a.label,
-                    group=a.group_name if hasattr(a, "group_name") else a.group,
-                )
-                for a in all_attrs
-            ],
-            reason="No category selected — showing all attributes",
+            suggested_attributes=[],
+            reason="No category selected — select a category to see closely related AI suggestions",
         )
 
     # Try LLM first for better suggestions if KIMI_API_KEY set
@@ -921,14 +866,8 @@ def suggest_attributes(
             has_unknown = True
 
     if has_custom or has_unknown:
-        # For custom/free-form categories, AI can't infer TV-specific attrs, return generic only (not all)
-        generic_fallback = {
-            "refurbished",
-            "open-box",
-            "portable",
-            "lightweight",
-            "black",
-        }
+        # For custom/free-form, return minimal generic (not all 27) to avoid TV noise
+        generic_fallback = {"portable", "lightweight", "black"}
         suggested = []
         for attr in all_attrs:
             if attr.slug.lower() in generic_fallback:
@@ -941,25 +880,13 @@ def suggest_attributes(
                         else attr.group,
                     )
                 )
-        # If even generic empty (shouldn't), return all
-        if not suggested:
-            suggested = [
-                AttributeOut(
-                    slug=a.slug,
-                    label=a.label,
-                    group=a.group_name if hasattr(a, "group_name") else a.group,
-                )
-                for a in all_attrs
-            ]
         return SuggestAttributesResponse(
             categories=raw_cats,
             suggested_attributes=suggested,
-            reason=f"Custom/unknown categories ({', '.join(raw_cats)}) — AI suggests generic attributes only (no TV-specific)",
+            reason=f"Custom/unknown categories ({', '.join(raw_cats)}) — AI suggests generic only",
         )
 
-    # Always include minimal generic attributes that apply broadly, not connectivity that is irrelevant for health
-    generic = {"refurbished", "open-box", "portable"}
-    relevant_slugs.update(generic)
+    # No extra generic that pollutes health with bluetooth/wifi/refurbished — rely on per-top-level map
 
     # Filter all_attrs to only those in relevant_slugs, preserve server order
     suggested = []
@@ -976,15 +903,9 @@ def suggest_attributes(
                 )
             )
 
-    # If filtering yields nothing, fallback to generic (not all) to avoid irrelevant TV attrs for health etc
+    # If filtering yields nothing, fallback to minimal generic (not all 27)
     if not suggested:
-        generic_fallback = {
-            "refurbished",
-            "open-box",
-            "portable",
-            "lightweight",
-            "black",
-        }
+        generic_fallback = {"portable", "lightweight", "black"}
         suggested = [
             AttributeOut(
                 slug=a.slug,
@@ -994,7 +915,7 @@ def suggest_attributes(
             for a in all_attrs
             if a.slug.lower() in generic_fallback
         ]
-        reason = f"No specific mapping for {', '.join(top_levels)} — showing generic attributes only"
+        reason = f"No specific mapping for {', '.join(top_levels)} — showing minimal generic only"
     else:
         reason = f"AI suggested based on top-level categories: {', '.join(sorted(top_levels))} → {len(suggested)} relevant attributes"
 

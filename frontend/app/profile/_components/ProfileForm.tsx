@@ -282,19 +282,19 @@ export function ProfileForm({ mode }: ProfileFormProps) {
 
   // Fallback relevance map when backend AI endpoint is unreachable (keeps old static behavior)
   const ATTR_BY_TOP_LEVEL: Record<string, string[]> = {
-    electronics: ["oled","qled","mini-led","4k","8k","120hz-plus","55-inch","65-inch","75-inch","wireless","bluetooth","wifi-6","smart-tv","noise-cancelling","refurbished","open-box","portable"],
-    gaming: ["wireless","bluetooth","wifi-6","4k","8k","120hz-plus","noise-cancelling","refurbished","open-box","portable","55-inch","65-inch"],
-    home: ["cordless","portable","stackable","wireless","refurbished","open-box","bluetooth","stainless-steel","steel"],
-    outdoors: ["wireless","bluetooth","portable","cordless","refurbished","open-box","stackable","lightweight","stainless-steel"],
-    tools: ["cordless","portable","wireless","bluetooth","refurbished","open-box","stackable","stainless-steel","steel"],
-    apparel: ["refurbished","open-box","portable","black","leather","lightweight"],
-    baby: ["portable","refurbished","open-box","wireless","cordless","lightweight","black"],
-    grocery: ["refurbished","open-box","portable"],
-    beauty: ["portable","wireless","refurbished","open-box","cordless","black","lightweight"],
-    auto: ["wireless","bluetooth","portable","refurbished","open-box","cordless","stainless-steel","steel","black","20-inch"],
-    travel: ["portable","wireless","bluetooth","refurbished","open-box","stackable","cordless","lightweight","black","leather"],
-    health: ["portable","refurbished","open-box","lightweight","stainless-steel","black"],
-    pets: ["portable","refurbished","open-box","cordless","lightweight","black"],
+    electronics: ["oled","qled","mini-led","4k","8k","120hz-plus","55-inch","65-inch","75-inch","wireless","bluetooth","wifi-6","smart-tv","noise-cancelling","portable","lightweight","black"],
+    gaming: ["wireless","bluetooth","wifi-6","4k","8k","120hz-plus","noise-cancelling","portable","55-inch","65-inch","black","lightweight"],
+    home: ["cordless","portable","stackable","stainless-steel","steel","black","lightweight"],
+    outdoors: ["portable","cordless","stackable","lightweight","stainless-steel","black"],
+    tools: ["cordless","portable","stackable","stainless-steel","steel","black","lightweight"],
+    apparel: ["black","leather","lightweight","portable"],
+    baby: ["portable","lightweight","black","cordless"],
+    grocery: ["portable","black"],
+    beauty: ["portable","lightweight","black"],
+    auto: ["stainless-steel","steel","black","portable","lightweight","20-inch","cordless"],
+    travel: ["portable","lightweight","black","leather","stackable","20-inch","cordless"],
+    health: ["portable","lightweight","black","stainless-steel"],
+    pets: ["portable","lightweight","black","cordless"],
     custom: [],
   };
 
@@ -302,14 +302,14 @@ export function ProfileForm({ mode }: ProfileFormProps) {
   const [aiReason, setAiReason] = useState<string>('');
   const [aiLoading, setAiLoading] = useState(false);
 
-  // AI suggested attributes: refreshes when top-level category selection changes (calls backend)
+  // AI suggested attributes: only show when category selected, closely related
   useEffect(() => {
     let cancelled = false;
     const timeout = setTimeout(async () => {
       if (profile.categories.length === 0) {
         if (!cancelled) {
-          setAiSuggestedAttrs(null); // fallback to all
-          setAiReason('No category selected — showing all attributes');
+          setAiSuggestedAttrs([]); // empty until category selected
+          setAiReason('Select a category to see closely related attributes');
         }
         return;
       }
@@ -343,21 +343,20 @@ export function ProfileForm({ mode }: ProfileFormProps) {
   }, [profile.categories]);
 
   const filteredAttributeOptions = useMemo(() => {
-    // If AI suggested available, use it (LLM/backend) - most accurate, refreshes on category change
+    // No category selected → no default suggestions (user request)
+    if (profile.categories.length === 0) return [];
+    // If AI suggested available, use it (LLM/backend) - most accurate, closely related only
     if (aiSuggestedAttrs) {
       if (aiSuggestedAttrs.length === 0) {
-        const genericOnly = new Set(["refurbished","open-box","portable"]);
-        return attributeOptions.filter((opt) => genericOnly.has(opt.toLowerCase()) || profile.attributes.map((x)=>x.toLowerCase()).includes(opt.toLowerCase()));
+        return [];
       }
-      // Keep minimal generic + already selected visible, not bluetooth/wifi that is irrelevant for health
-      const generic = new Set(["refurbished","open-box","portable"]);
       const relevant = new Set(aiSuggestedAttrs.map((s) => s.toLowerCase()));
-      for (const g of generic) relevant.add(g);
+      // Keep already selected visible extra so chips don't disappear, but don't add extra generic
       for (const sel of profile.attributes) relevant.add(sel.toLowerCase());
       return attributeOptions.filter((opt) => relevant.has(opt.toLowerCase()));
     }
     // Fallback static map when AI endpoint unavailable
-    if (profile.categories.length === 0) return attributeOptions;
+    if (profile.categories.length === 0) return [];
     const topLevels = new Set<string>();
     for (const raw of profile.categories) {
       const lower = raw.toLowerCase().trim();
@@ -372,8 +371,7 @@ export function ProfileForm({ mode }: ProfileFormProps) {
       else topLevels.add(lower);
     }
     if (topLevels.has('custom') || Array.from(topLevels).some((t) => !(t in ATTR_BY_TOP_LEVEL))) {
-      // For custom/unknown, show generic only (not all) to avoid irrelevant TV attrs
-      const genericOnly = new Set(["refurbished","open-box","portable","lightweight","black"]);
+      const genericOnly = new Set(["portable","lightweight","black"]);
       return attributeOptions.filter((opt) => genericOnly.has(opt.toLowerCase()) || profile.attributes.map((x)=>x.toLowerCase()).includes(opt.toLowerCase()));
     }
     const relevant = new Set<string>();
@@ -381,11 +379,9 @@ export function ProfileForm({ mode }: ProfileFormProps) {
       const attrs = ATTR_BY_TOP_LEVEL[tl] || [];
       for (const a of attrs) relevant.add(a.toLowerCase());
     }
-    const generic = new Set(["wireless","bluetooth","refurbished","open-box","portable"]);
-    for (const g of generic) relevant.add(g);
     if (relevant.size === 0) {
-      const genericOnly = new Set(["refurbished","open-box","portable","lightweight","black"]);
-      return attributeOptions.filter((opt) => genericOnly.has(opt.toLowerCase()));
+      const genericOnly = new Set(["portable","lightweight","black"]);
+      return attributeOptions.filter((opt) => genericOnly.has(opt.toLowerCase()) || profile.attributes.map((x)=>x.toLowerCase()).includes(opt.toLowerCase()));
     }
     return attributeOptions.filter((opt) => relevant.has(opt.toLowerCase()));
   }, [profile.categories, attributeOptions, aiSuggestedAttrs]);
@@ -716,7 +712,11 @@ export function ProfileForm({ mode }: ProfileFormProps) {
 
             <section className="rounded-3xl bg-white/70 p-4 md:p-5">
               <h2 className="font-display text-2xl font-semibold text-ink">Attributes</h2>
-              <p className="mt-1 text-sm text-ink-secondary">Type and press Enter — e.g. wireless, OLED, 65-inch, organic. Suggestions come from the live taxonomy.</p>
+              <p className="mt-1 text-sm text-ink-secondary">
+                {profile.categories.length === 0
+                  ? 'Select a category first — AI will suggest closely related attributes.'
+                  : 'Type and press Enter — e.g. wireless, OLED, 65-inch. AI suggestions refresh based on your categories.'}
+              </p>
               <div className="mt-3 flex gap-2">
                 <input
                   value={attrInput}
@@ -793,7 +793,11 @@ export function ProfileForm({ mode }: ProfileFormProps) {
                     );
                   })}
                   {filteredAttributeOptions.length === 0 && !aiLoading && (
-                    <span className="text-xs text-ink-secondary">No relevant attributes for selected categories — you can still type any above.</span>
+                    <span className="text-xs text-ink-secondary">
+                      {profile.categories.length === 0
+                        ? 'No category selected — pick a category above to see AI suggestions closely related to it.'
+                        : 'No relevant attributes for selected categories — you can still type any custom attribute above.'}
+                    </span>
                   )}
                 </div>
               </div>
@@ -1005,7 +1009,11 @@ export function ProfileForm({ mode }: ProfileFormProps) {
               </section>
               <section className="rounded-3xl bg-white/70 p-4 md:p-5">
                 <h2 className="font-display text-xl font-semibold text-ink">Attributes</h2>
-                <p className="mt-1 text-sm text-ink-secondary">Live taxonomy — e.g. wireless, OLED, organic, 65-inch. Type + Enter.</p>
+                <p className="mt-1 text-sm text-ink-secondary">
+                  {profile.categories.length === 0
+                    ? 'Select a category first — AI suggests closely related attributes.'
+                    : 'Live AI taxonomy — suggestions refresh when you change categories. Type + Enter for any.'}
+                </p>
                 <div className="mt-3 flex gap-2">
                   <input
                     value={attrInput}
@@ -1082,7 +1090,11 @@ export function ProfileForm({ mode }: ProfileFormProps) {
                       );
                     })}
                     {filteredAttributeOptions.length === 0 && !aiLoading && (
-                      <span className="text-xs text-ink-secondary">No relevant attributes for selected top-level — you can still type any above.</span>
+                      <span className="text-xs text-ink-secondary">
+                        {profile.categories.length === 0
+                          ? 'Select a category above first — AI will suggest attributes closely related to it.'
+                          : 'No closely related attributes for this category — you can still type any custom attribute above.'}
+                      </span>
                     )}
                   </div>
                 </div>

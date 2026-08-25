@@ -116,7 +116,7 @@ export function AppHeader() {
       <div className="mx-auto flex h-14 w-full max-w-[1440px] items-center justify-between gap-4 px-4 md:px-6">
         <DealmateWordmark href="/feed" />
         <div className="flex shrink-0 items-center gap-3">
-          {isAuthenticated ? (
+          {isAuthenticated === true ? (
             <>
               {categoryLabel && (
                 <span className="hidden max-w-[260px] truncate text-xs font-medium text-ink-secondary md:inline" title={tasteCategories.join(', ')}>
@@ -125,9 +125,6 @@ export function AppHeader() {
               )}
               <UserMenu />
             </>
-          ) : isAuthenticated === null ? (
-            // Loading placeholder to avoid layout shift
-            <div className="h-8 w-20 animate-pulse rounded-full bg-border/50" />
           ) : (
             <div className="flex items-center gap-2">
               <button

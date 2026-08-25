@@ -7,7 +7,7 @@ import { fetchFeedFromApi, fetchSavedDeals, recordEvents, fetchSimilarUsers, fet
 import { timeGreeting, mapCanonicalToDealUI } from "../_lib/mappers";
 import { applyFilters, categoryOptions, DEFAULT_FILTERS } from "../_lib/filters";
 import { getSavedOverrides, setSavedOverride, makeEvent } from "../_lib/savedDeals";
-import { getDisplayName, saveProfile } from "../../../lib/profile";
+import { getDisplayName, getProfile, saveProfile } from "../../../lib/profile";
 import { fetchMe } from "../../../lib/api";
 import { DealsGrid } from "./DealsGrid";
 import { ForYouTabs } from "./ForYouTabs";
@@ -189,6 +189,16 @@ export function FeedClient({
       const overrides = getSavedOverrides();
       return prev.map((d) => ({ ...d, isSaved: overrides[d.id] ?? d.isSaved }));
     });
+    // Auto-apply first selected category as filter after onboarding save (user request: show those deals first)
+    // This makes feed visibly filtered to user's taste immediately, like slickdeals personalized.
+    try {
+      const p = getProfile();
+      const firstCat = p?.categories?.[0];
+      if (firstCat && !category) {
+        // eslint-disable-next-line react-hooks/set-state-in-effect -- set initial filter from saved profile
+        setCategory(firstCat.toLowerCase());
+      }
+    } catch {}
     void refreshAlertsCount();
     void (async () => {
       const me = await fetchMe();
@@ -202,6 +212,19 @@ export function FeedClient({
       const name = me.user.display_name || me.user.email.split("@")[0];
       setUserName(name);
       saveProfile({ email: me.user.email, displayName: name });
+      // If backend taste_profile has categories and no filter set, apply first as filter for immediate relevance
+      try {
+        const cats = (me.taste_profile as { categories?: string[] })?.categories || [];
+        if (cats.length > 0 && !category) {
+          const p = getProfile();
+          if (!p?.categories?.length) {
+            // Keep local profile in sync with server
+            saveProfile({ ...p, categories: cats } as any);
+          }
+          // eslint-disable-next-line react-hooks/set-state-in-effect -- auto filter to first taste category
+          setCategory((prev) => prev || cats[0].toLowerCase());
+        }
+      } catch {}
     })();
     void refetchFeed();
   }, [refetchFeed]);

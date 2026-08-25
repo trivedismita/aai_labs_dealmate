@@ -14,11 +14,15 @@ export default async function AlertsPage() {
   }
   try {
     const cookieHeader = cookieStore.toString();
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 3000);
     const res = await fetch(buildApiUrl('/v1/users/me'), {
       headers: { Cookie: cookieHeader },
       cache: 'no-store',
-    });
-    if (res.status === 401) {
+      signal: controller.signal,
+    }).catch(() => null as unknown as Response);
+    clearTimeout(timeout);
+    if (res && res.status === 401) {
       redirect('/auth/login?next=/alerts&reason=expired');
     }
   } catch {}

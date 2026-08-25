@@ -55,17 +55,25 @@ class MerchantSeed(NamedTuple):
 # --------------------------------------------------------------------------- #
 
 _TOP_LEVEL = [
-    ("electronics", "Electronics"),
-    ("home", "Home"),
-    ("apparel", "Apparel"),
-    ("gaming", "Gaming"),
-    ("outdoors", "Outdoors"),
-    ("baby", "Baby"),
+    # Top-level only — aligned with Slickdeals featured categories reference (https://slickdeals.net/deal-categories/)
+    # Slugs kept stable for backward compat; labels made Slickdeals-like for UX.
+    (
+        "electronics",
+        "Tech & Electronics",
+    ),  # Slickdeals: Tech & Electronics, TV — covers laptop, tv, audio etc.
+    ("home", "Home & Home Improvement"),
+    ("apparel", "Clothing & Accessories"),
+    ("gaming", "Video Games"),
+    ("outdoors", "Sporting Goods"),  # Slickdeals: Sporting Goods → Outdoors
+    ("baby", "Babies & Kids"),
     ("grocery", "Grocery"),
-    ("beauty", "Beauty"),
+    ("beauty", "Health & Beauty"),
     ("tools", "Tools"),
-    ("auto", "Auto"),
-    ("travel", "Travel"),
+    ("auto", "Autos"),
+    ("travel", "Travel & Vacations"),
+    ("pets", "Pets"),  # Slickdeals: Pets — pet food lives under here
+    ("health", "Health"),  # supplemental, distinct from beauty for supplements
+    ("books", "Books & Magazines"),
 ]
 
 _LEAVES = [
@@ -111,28 +119,44 @@ CATEGORY_SLUGS = frozenset(category.slug for category in CATEGORIES)
 # --------------------------------------------------------------------------- #
 
 ATTRIBUTES: list[AttributeSeed] = [
+    # Display / TV
     AttributeSeed("55-inch", '55"', "size"),
     AttributeSeed("65-inch", '65"', "size"),
     AttributeSeed("75-inch", '75"', "size"),
+    AttributeSeed("20-inch", '20"', "size"),
     AttributeSeed("oled", "OLED", "panel"),
     AttributeSeed("qled", "QLED", "panel"),
     AttributeSeed("mini-led", "Mini-LED", "panel"),
     AttributeSeed("4k", "4K", "resolution"),
     AttributeSeed("8k", "8K", "resolution"),
     AttributeSeed("120hz-plus", "120Hz+", "refresh"),
+    # Connectivity / power
     AttributeSeed("wireless", "Wireless", "connectivity"),
     AttributeSeed("bluetooth", "Bluetooth", "connectivity"),
     AttributeSeed("wifi-6", "Wi-Fi 6", "connectivity"),
+    AttributeSeed("cordless", "Cordless", "power"),
+    # Condition / form
     AttributeSeed("refurbished", "Refurbished", "condition"),
     AttributeSeed("open-box", "Open box", "condition"),
-    AttributeSeed("cordless", "Cordless", "form"),
     AttributeSeed("portable", "Portable", "form"),
+    AttributeSeed("lightweight", "Lightweight", "form"),
     AttributeSeed("stackable", "Stackable", "form"),
-    # NOTE for review: the §3.3 reference deal carries "smart-tv", but the §3.4
-    # attribute list does not define it — the doc's own example fails its own
-    # taxonomy. Added here in a new "feature" group so the example validates.
-    # Confirm the group name at the Day-3 taxonomy review.
     AttributeSeed("smart-tv", "Smart TV", "feature"),
+    # Material / color — relevant for apparel/home, NOT pets
+    AttributeSeed("stainless-steel", "Stainless Steel", "material"),
+    AttributeSeed("steel", "Steel", "material"),
+    AttributeSeed("leather", "Leather", "material"),
+    AttributeSeed("black", "Black", "color"),
+    # Pet / grocery / health / beauty — accurate domain attrs
+    AttributeSeed("organic", "Organic", "dietary"),
+    AttributeSeed("grain-free", "Grain Free", "dietary"),
+    AttributeSeed("high-protein", "High Protein", "dietary"),
+    AttributeSeed("natural", "Natural", "dietary"),
+    AttributeSeed("gluten-free", "Gluten Free", "dietary"),
+    AttributeSeed("hypoallergenic", "Hypoallergenic", "health"),
+    AttributeSeed("fragrance-free", "Fragrance Free", "health"),
+    AttributeSeed("waterproof", "Waterproof", "feature"),
+    AttributeSeed("cotton", "Cotton", "material"),
 ]
 
 ATTRIBUTE_SLUGS = frozenset(attribute.slug for attribute in ATTRIBUTES)
@@ -196,16 +220,32 @@ MERCHANT_ALLOWLIST_VERSION = 1
 
 MERCHANTS: list[MerchantSeed] = [
     MerchantSeed(
-        "amazon", "Amazon", "amazon.com", ["^https://(www[.])?amazon[.]com/.+"], "verified"
+        "amazon",
+        "Amazon",
+        "amazon.com",
+        ["^https://(www[.])?amazon[.]com/.+"],
+        "verified",
     ),
     MerchantSeed(
-        "bestbuy", "Best Buy", "bestbuy.com", ["^https://(www[.])?bestbuy[.]com/.+"], "verified"
+        "bestbuy",
+        "Best Buy",
+        "bestbuy.com",
+        ["^https://(www[.])?bestbuy[.]com/.+"],
+        "verified",
     ),
     MerchantSeed(
-        "walmart", "Walmart", "walmart.com", ["^https://(www[.])?walmart[.]com/.+"], "verified"
+        "walmart",
+        "Walmart",
+        "walmart.com",
+        ["^https://(www[.])?walmart[.]com/.+"],
+        "verified",
     ),
     MerchantSeed(
-        "target", "Target", "target.com", ["^https://(www[.])?target[.]com/.+"], "verified"
+        "target",
+        "Target",
+        "target.com",
+        ["^https://(www[.])?target[.]com/.+"],
+        "verified",
     ),
     MerchantSeed(
         "newegg", "Newegg", "newegg.com", ["^https://(www[.])?newegg[.]com/.+"], "known"
@@ -218,7 +258,11 @@ MERCHANTS: list[MerchantSeed] = [
         "known",
     ),
     MerchantSeed(
-        "costco", "Costco", "costco.com", ["^https://(www[.])?costco[.]com/.+"], "verified"
+        "costco",
+        "Costco",
+        "costco.com",
+        ["^https://(www[.])?costco[.]com/.+"],
+        "verified",
     ),
     MerchantSeed(
         "homedepot",

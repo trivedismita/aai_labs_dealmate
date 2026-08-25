@@ -1,6 +1,6 @@
 import type { FeedResponse, EventPayload, SimilarUser, CollabDeal, TaxonomyCategory } from "./types";
 import { MOCK_DEALS } from "./mockDeals";
-import { buildApiUrl } from "../../../lib/api";
+import { buildApiUrl, safeFetch } from "../../../lib/api";
 
 // Data boundary. Tries real GET /v1/feed first, falls back to mock so
 // `TestClient` without DB and local dev without backend still render.
@@ -63,16 +63,17 @@ export async function fetchFeedFromApi(opts: {
     const url = buildApiUrl(`/v1/feed${params.toString() ? "?" + params.toString() : ""}`);
     const headers: Record<string, string> = {};
     if (opts.cookieHeader) headers["Cookie"] = opts.cookieHeader;
-    const res = await fetch(url, {
+    const res = await safeFetch(url, {
       headers,
       credentials: "include",
       cache: "no-store",
     });
-    if (!res.ok) {
+    if (!res || !res.ok) {
       // Feed is public - 401 should not happen for anonymous (backend OptionalUser), but if it does, treat as fallback to mock
       return null;
     }
-    const data = (await res.json()) as FeedResponse;
+    const data = (await res.json().catch(() => null)) as FeedResponse | null;
+    if (!data) return null;
     // Basic shape guard: deals must be array
     if (!Array.isArray((data as unknown as { deals: unknown }).deals)) return null;
     return data;
@@ -90,17 +91,12 @@ export async function fetchFeedFromApi(opts: {
  * the caller can fall back to the client-side filter.
  */
 export async function fetchSavedDeals(): Promise<FeedResponse["deals"] | null> {
+  const res = await safeFetch(buildApiUrl("/v1/deals/saved?limit=50"), {
+    credentials: "include",
+    cache: "no-store",
+  });
+  if (!res || !res.ok) return null;
   try {
-    const res = await fetch(buildApiUrl("/v1/deals/saved?limit=50"), {
-      credentials: "include",
-      cache: "no-store",
-    });
-    if (!res.ok) {
-      if (res.status === 401 && typeof window !== 'undefined') {
-        // Don't redirect immediately for saved - but if user explicitly on saved tab, the main guard via fetchMe will handle
-      }
-      return null;
-    }
     const data = (await res.json()) as { deals?: FeedResponse["deals"] };
     return Array.isArray(data.deals) ? data.deals : null;
   } catch {
@@ -109,12 +105,12 @@ export async function fetchSavedDeals(): Promise<FeedResponse["deals"] | null> {
 }
 
 export async function fetchSimilarUsers(limit = 10): Promise<SimilarUser[] | null> {
+  const res = await safeFetch(buildApiUrl(`/v1/users/me/similar?limit=${limit}`), {
+    credentials: "include",
+    cache: "no-store",
+  });
+  if (!res || !res.ok) return null;
   try {
-    const res = await fetch(buildApiUrl(`/v1/users/me/similar?limit=${limit}`), {
-      credentials: "include",
-      cache: "no-store",
-    });
-    if (!res.ok) return null;
     const data = (await res.json()) as SimilarUser[];
     return Array.isArray(data) ? data : null;
   } catch {
@@ -123,12 +119,12 @@ export async function fetchSimilarUsers(limit = 10): Promise<SimilarUser[] | nul
 }
 
 export async function fetchCollabDeals(limit = 20): Promise<CollabDeal[] | null> {
+  const res = await safeFetch(buildApiUrl(`/v1/feed/collab?limit=${limit}`), {
+    credentials: "include",
+    cache: "no-store",
+  });
+  if (!res || !res.ok) return null;
   try {
-    const res = await fetch(buildApiUrl(`/v1/feed/collab?limit=${limit}`), {
-      credentials: "include",
-      cache: "no-store",
-    });
-    if (!res.ok) return null;
     const data = (await res.json()) as CollabDeal[];
     return Array.isArray(data) ? data : null;
   } catch {
@@ -146,9 +142,9 @@ export async function fetchCollabDeals(limit = 20): Promise<CollabDeal[] | null>
  * rather than dropping the filter.
  */
 export async function fetchTaxonomy(): Promise<TaxonomyCategory[] | null> {
+  const res = await safeFetch(buildApiUrl("/v1/taxonomy"), { credentials: "include" });
+  if (!res || !res.ok) return null;
   try {
-    const res = await fetch(buildApiUrl("/v1/taxonomy"), { credentials: "include" });
-    if (!res.ok) return null;
     const data = (await res.json()) as { categories?: TaxonomyCategory[] };
     return Array.isArray(data.categories) ? data.categories : null;
   } catch {
@@ -174,22 +170,22 @@ export async function recordEvents(events: EventPayload[]): Promise<{ accepted: 
 }
 
 export async function sendEventsToApi(events: EventPayload[], cookieHeader?: string): Promise<{ accepted: number } | null> {
+  const url = buildApiUrl("/v1/events");
+  const headers: Record<string, string> = { "Content-Type": "application/json" };
+  if (cookieHeader) headers["Cookie"] = cookieHeader;
+  // CSRF if available
+  if (typeof document !== "undefined") {
+    const m = document.cookie.match(/(?:^|; )dealmate_csrf=([^;]*)/);
+    if (m) headers["X-CSRF-Token"] = decodeURIComponent(m[1]);
+  }
+  const res = await safeFetch(url, {
+    method: "POST",
+    headers,
+    credentials: "include",
+    body: JSON.stringify({ events }),
+  });
+  if (!res || !res.ok) return null;
   try {
-    const url = buildApiUrl("/v1/events");
-    const headers: Record<string, string> = { "Content-Type": "application/json" };
-    if (cookieHeader) headers["Cookie"] = cookieHeader;
-    // CSRF if available
-    if (typeof document !== "undefined") {
-      const m = document.cookie.match(/(?:^|; )dealmate_csrf=([^;]*)/);
-      if (m) headers["X-CSRF-Token"] = decodeURIComponent(m[1]);
-    }
-    const res = await fetch(url, {
-      method: "POST",
-      headers,
-      credentials: "include",
-      body: JSON.stringify({ events }),
-    });
-    if (!res.ok) return null;
     return (await res.json()) as { accepted: number };
   } catch {
     return null;

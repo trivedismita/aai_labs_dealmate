@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { Fraunces, Geist, Sora } from "next/font/google";
 import "./globals.css";
+import { GlobalFetchHandler } from "../components/GlobalFetchHandler";
 
 const fraunces = Fraunces({
   variable: "--font-fraunces",
@@ -30,7 +31,10 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
       suppressHydrationWarning
       className={`${fraunces.variable} ${geist.variable} ${sora.variable} h-full antialiased`}
     >
-      <body className="min-h-full flex flex-col">{children}</body>
+      <body className="min-h-full flex flex-col">
+        <GlobalFetchHandler />
+        {children}
+      </body>
     </html>
   );
 }

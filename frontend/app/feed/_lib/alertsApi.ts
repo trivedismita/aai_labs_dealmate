@@ -9,7 +9,7 @@ import type {
   ParsedAlert,
 } from "./types";
 import { mapCanonicalToDealUI } from "./mappers";
-import { buildApiUrl } from "../../../lib/api";
+import { buildApiUrl, safeFetch } from "../../../lib/api";
 
 // Alerts boundary — API spec §6.6.
 //
@@ -58,24 +58,26 @@ function csrfHeaders(): Record<string, string> {
 }
 
 async function call<T>(path: string, init?: RequestInit): Promise<T | null> {
-  let res: Response;
-  try {
-    res = await fetch(buildApiUrl(path), {
-      credentials: "include",
-      cache: "no-store",
-      ...init,
-    });
-  } catch {
-    throw new Error("Unable to reach the alerts service.");
+  const res = await safeFetch(buildApiUrl(path), {
+    credentials: "include",
+    cache: "no-store",
+    ...init,
+  });
+  if (!res) {
+    throw new Error("Unable to reach the alerts service — backend may be down.");
   }
   if (!res.ok) {
+    // status 0 comes from GlobalFetchHandler synthetic offline response
+    if (res.status === 0) {
+      throw new Error("Unable to reach the alerts service — backend unreachable.");
+    }
     const body = await res.json().catch(() => ({}));
     // Surface the server's own message: "You already have 20 active alerts"
     // is actionable, "request failed" is not.
     throw new Error(body?.error?.message || `Request failed (${res.status})`);
   }
   if (res.status === 204) return null;
-  return (await res.json()) as T;
+  return (await res.json().catch(() => null)) as T;
 }
 
 function toParsedAlert(wire: WireParsed): ParsedAlert {

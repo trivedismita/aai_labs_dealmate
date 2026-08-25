@@ -1,10 +1,30 @@
+function getServerBase(): string {
+  // Server-side (RSC, Route Handlers, proxy) needs absolute URL.
+  // NEXT_PUBLIC_API_BASE may be set in .env.example, otherwise fallback to localhost.
+  // Allow override via API_BASE / INTERNAL_API_BASE for docker / prod.
+  const candidates = [
+    process.env.NEXT_PUBLIC_API_BASE,
+    process.env.API_BASE,
+    process.env.API_BASE_INTERNAL,
+    process.env.INTERNAL_API_BASE,
+  ];
+  for (const c of candidates) {
+    if (c && c.trim()) return c.trim().replace(/\/$/, '');
+  }
+  return 'http://localhost:8000';
+}
+
 export function buildApiUrl(path: string) {
-  // Use relative URLs by default so browser goes via Next.js rewrites (same-origin), avoiding CORS and localhost mismatch
-  // when frontend is on :3001 but backend only on devserver's localhost:8000.
-  // NEXT_PUBLIC_API_BASE can still override to absolute (e.g., http://localhost:8000) for direct calls.
-  const rawBase = process.env.NEXT_PUBLIC_API_BASE ?? '';
-  const baseUrl = rawBase.replace(/\/$/, '');
-  return `${baseUrl}${path}`;
+  // Client: relative URLs via Next.js rewrites (same-origin) to avoid CORS and
+  // localhost mismatch when frontend is on :3001 but backend on :8000.
+  // Server: absolute URL required — Node fetch cannot parse relative URLs,
+  // and rewrites only apply to browser → Next server hops, not server → backend.
+  if (typeof window === 'undefined') {
+    return `${getServerBase()}${path}`;
+  }
+  const rawBase = (process.env.NEXT_PUBLIC_API_BASE ?? '').trim();
+  if (!rawBase) return path; // relative → uses rewrites in next.config.ts
+  return `${rawBase.replace(/\/$/, '')}${path}`;
 }
 
 /** `GET /v1/users/me` — §6.1. Everything the app shell needs on first paint. */
@@ -26,19 +46,48 @@ export interface MeResponse {
 }
 
 /**
+ * Safe fetch wrapper — prevents "Failed to fetch" TypeError from bubbling as
+ * unhandled rejection (which Meta's CometDevToolsNestFalco instrumentation
+ * surfaces as `window.fetch` error). Always returns a Response or null.
+ */
+export async function safeFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response | null> {
+  try {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), init?.signal ? 0 : 10000);
+    // Don't override signal if caller provided one
+    const res = await fetch(input, {
+      ...init,
+      signal: init?.signal ?? controller.signal,
+    });
+    clearTimeout(timeout);
+    return res;
+  } catch (err) {
+    // Network down / CORS / backend not running — swallow to avoid console TypeError
+    // overlay in Next.js 16 Turbopack + extension wrapper.
+    if (typeof window !== 'undefined') {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (msg.includes('Failed to fetch') || msg.includes('NetworkError') || msg.includes('Load failed') || msg.includes('aborted')) {
+        console.warn('[api] fetch failed (backend unreachable):', input, msg);
+        return null;
+      }
+    }
+    return null;
+  }
+}
+
+/**
  * Read the current session, or null when signed out.
  *
- * Previously this treated 401 as ordinary signed-out because feed was public.
- * Now feed is protected, so callers that need auth should redirect when this returns null.
- * We keep returning null (not throwing) so callers can decide handling.
+ * Returns null on 401 or network failure — never throws so callers don't get
+ * unhandled promise rejections that trigger Next.js error overlay.
  */
 export async function fetchMe(): Promise<MeResponse | null> {
+  const res = await safeFetch(buildApiUrl('/v1/users/me'), {
+    credentials: 'include',
+    cache: 'no-store',
+  });
+  if (!res || !res.ok) return null;
   try {
-    const res = await fetch(buildApiUrl('/v1/users/me'), {
-      credentials: 'include',
-      cache: 'no-store',
-    });
-    if (!res.ok) return null;
     return (await res.json()) as MeResponse;
   } catch {
     return null;

@@ -35,8 +35,14 @@ export function applyFilters(deals: DealUI[], filters: Filters): DealUI[] {
     // lands a deal on the top-level `electronics` rather than a leaf
     // (features/feed/backend/service.py), so exact equality against
     // "electronics" would drop every `electronics.tv` and vice versa.
+    // We match bidirectionally: parent filter matches child deal and child filter matches parent catch-all.
     out = out.filter((d) =>
-      filters.categories.some((c) => d.category === c || d.category.startsWith(`${c}.`)),
+      filters.categories.some(
+        (c) =>
+          d.category === c ||
+          d.category.startsWith(`${c}.`) ||
+          c.startsWith(`${d.category}.`),
+      ),
     );
   }
   if (filters.merchants.length) {

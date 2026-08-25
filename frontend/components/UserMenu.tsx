@@ -27,20 +27,24 @@ export function UserMenu() {
     let cancelled = false;
     async function load() {
       try {
-        const res = await fetch(buildApiUrl('/v1/users/me'), { credentials: 'include', cache: 'no-store' });
-        if (res.ok) {
-          const data = (await res.json()) as { email?: string; display_name?: string | null; displayName?: string | null };
-          const apiName = data.display_name ?? data.displayName ?? null;
-          const apiEmail = data.email ?? '';
-          if (!cancelled) {
-            if (apiName) setDisplayName(apiName);
-            else if (apiEmail) setDisplayName(apiEmail.split('@')[0]);
-            if (apiEmail) setEmail(apiEmail);
-            return;
+        const { safeFetch } = await import('../lib/api');
+        const res = await safeFetch(buildApiUrl('/v1/users/me'), { credentials: 'include', cache: 'no-store' });
+        if (res && res.ok) {
+          const data = (await res.json().catch(() => null)) as { email?: string; display_name?: string | null; displayName?: string | null; user?: { email: string; display_name: string | null } } | null;
+          if (data) {
+            const user = (data as any).user ?? data;
+            const apiName = (user as any).display_name ?? (user as any).displayName ?? null;
+            const apiEmail = (user as any).email ?? '';
+            if (!cancelled) {
+              if (apiName) setDisplayName(apiName);
+              else if (apiEmail) setDisplayName(apiEmail.split('@')[0]);
+              if (apiEmail) setEmail(apiEmail);
+              return;
+            }
           }
         }
       } catch {}
-      // fallback to localStorage
+      // fallback to localStorage — critical for post-signup where API might be 401 due to cookie forwarding delay
       if (!cancelled) {
         const p = getProfile();
         if (p) {
@@ -60,10 +64,17 @@ export function UserMenu() {
         setEmail(p.email);
       }
     };
+    const onAuthChanged = () => {
+      void load();
+    };
     window.addEventListener('storage', onStorage);
+    window.addEventListener('dealmate:auth-changed', onAuthChanged as EventListener);
+    window.addEventListener('dealmate:profile-updated', onAuthChanged as EventListener);
     return () => {
       cancelled = true;
       window.removeEventListener('storage', onStorage);
+      window.removeEventListener('dealmate:auth-changed', onAuthChanged as EventListener);
+      window.removeEventListener('dealmate:profile-updated', onAuthChanged as EventListener);
     };
   }, []);
 

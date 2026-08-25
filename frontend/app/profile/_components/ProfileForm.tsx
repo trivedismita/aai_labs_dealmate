@@ -11,6 +11,7 @@ import {
   COMMON_TIMEZONES,
   MERCHANT_OPTIONS,
   TasteProfile,
+  CategoryOption,
   buildProfile,
   getCsrfToken,
   getLocalTimezone,
@@ -22,7 +23,7 @@ import {
   validatePriceRange,
   validateProfile,
 } from '../../../lib/profile';
-import { buildApiUrl, fetchMe, redirectToLogin } from '../../../lib/api';
+import { buildApiUrl, fetchMe, redirectToLogin, safeFetch } from '../../../lib/api';
 
 type Mode = 'onboarding' | 'profile';
 
@@ -99,21 +100,22 @@ async function saveDigestPref(
   optedIn: boolean,
   timezone: string,
 ): Promise<string | null> {
+  const res = await safeFetch(buildApiUrl('/v1/users/me/digest'), {
+    method: 'PUT',
+    headers: {
+      'Content-Type': 'application/json',
+      ...(csrf ? { 'X-CSRF-Token': csrf } : {}),
+    },
+    credentials: 'include',
+    body: JSON.stringify({ opted_in: optedIn, timezone }),
+  });
+  if (!res) return 'Digest preference not saved — could not reach the service.';
+  if (res.ok) return null;
   try {
-    const res = await fetch(buildApiUrl('/v1/users/me/digest'), {
-      method: 'PUT',
-      headers: {
-        'Content-Type': 'application/json',
-        ...(csrf ? { 'X-CSRF-Token': csrf } : {}),
-      },
-      credentials: 'include',
-      body: JSON.stringify({ opted_in: optedIn, timezone }),
-    });
-    if (res.ok) return null;
     const data = await res.json().catch(() => ({}));
     return data?.error?.message || `Digest preference not saved (${res.status}).`;
   } catch {
-    return 'Digest preference not saved — could not reach the service.';
+    return `Digest preference not saved (${res.status}).`;
   }
 }
 
@@ -128,6 +130,8 @@ export function ProfileForm({ mode }: ProfileFormProps) {
   const [catInput, setCatInput] = useState('');
   const [digestPreview, setDigestPreview] = useState<string | null>(null);
   const [categoryOptions, setCategoryOptions] = useState(CATEGORY_OPTIONS);
+  const [topLevelOptions, setTopLevelOptions] = useState<CategoryOption[]>([]);
+  const [groupedLeafOptions, setGroupedLeafOptions] = useState<Record<string, CategoryOption[]>>({});
   const [merchantOptions, setMerchantOptions] = useState(MERCHANT_OPTIONS);
   const [attributeOptions, setAttributeOptions] = useState(ATTRIBUTE_OPTIONS);
 
@@ -186,56 +190,83 @@ export function ProfileForm({ mode }: ProfileFormProps) {
     async function loadTaxonomy() {
       try {
         const [taxRes, merchRes] = await Promise.all([
-          fetch(buildApiUrl('/v1/taxonomy'), { cache: 'no-store', credentials: 'include' }),
-          fetch(buildApiUrl('/v1/merchants'), { cache: 'no-store', credentials: 'include' }),
+          safeFetch(buildApiUrl('/v1/taxonomy'), { cache: 'no-store', credentials: 'include' }),
+          safeFetch(buildApiUrl('/v1/merchants'), { cache: 'no-store', credentials: 'include' }),
         ]);
 
         if (cancelled) return;
 
-        if (taxRes.ok) {
-          const data = await taxRes.json();
-          const rawLeaves = (data.categories || []).filter((c: { parent: string | null }) => c.parent !== null);
-          if (rawLeaves.length) {
-            const deduped = dedupeLeavesByLabel(rawLeaves as { slug: string; label: string }[]);
-            const next = deduped.map((c) => ({ id: c.slug, label: c.label }));
-            // Avoid unnecessary state churn if unchanged
-            setCategoryOptions((prev) => {
-              if (prev.length === next.length && prev.every((p, i) => p.id === next[i].id)) return prev;
-              return next;
-            });
-          }
-
-          const attrs = (data.attributes || []).map((a: { slug: string }) => a.slug.toLowerCase().trim()).filter(Boolean);
-          if (attrs.length) {
-            // Merge server attributes with local fallback, dedupe case-insensitively, preserve server order first
-            const seen = new Set<string>();
-            const merged: string[] = [];
-            for (const a of [...attrs, ...ATTRIBUTE_OPTIONS.map((s) => s.toLowerCase())]) {
-              const lower = a.toLowerCase().trim();
-              if (!lower || seen.has(lower)) continue;
-              seen.add(lower);
-              merged.push(lower);
+        if (taxRes && taxRes.ok) {
+          const data = await taxRes.json().catch(() => null);
+          if (data) {
+            const allCats = (data.categories || []) as { slug: string; label: string; parent: string | null }[];
+            const parents = allCats.filter((c) => c.parent === null);
+            const rawLeaves = allCats.filter((c) => c.parent !== null);
+            if (parents.length) {
+              const topOpts = parents.map((c) => ({ id: c.slug, label: c.label }));
+              setTopLevelOptions((prev) => {
+                if (prev.length === topOpts.length && prev.every((p, i) => p.id === topOpts[i].id)) return prev;
+                return topOpts;
+              });
             }
-            setAttributeOptions((prev) => {
-              if (prev.length === merged.length && prev.every((p, i) => p === merged[i])) return prev;
-              return merged;
-            });
+            if (rawLeaves.length) {
+              const deduped = dedupeLeavesByLabel(rawLeaves as { slug: string; label: string }[]);
+              const next = deduped.map((c) => ({ id: c.slug, label: c.label }));
+              setCategoryOptions((prev) => {
+                if (prev.length === next.length && prev.every((p, i) => p.id === next[i].id)) return prev;
+                return next;
+              });
+              // Build grouped map: parent slug -> leaves
+              const grouped: Record<string, CategoryOption[]> = {};
+              for (const leaf of rawLeaves) {
+                const parent = leaf.parent || 'custom';
+                if (!grouped[parent]) grouped[parent] = [];
+                // Avoid dup by slug
+                if (!grouped[parent].some((g) => g.id === leaf.slug)) {
+                  grouped[parent].push({ id: leaf.slug, label: leaf.label });
+                }
+              }
+              // Dedupe each group by label via our helper
+              for (const parent in grouped) {
+                const dedupedGroup = dedupeLeavesByLabel(
+                  grouped[parent].map((g) => ({ slug: g.id, label: g.label }))
+                ).map((c) => ({ id: c.slug, label: c.label }));
+                grouped[parent] = dedupedGroup;
+              }
+              setGroupedLeafOptions(grouped);
+            }
+            const attrs = (data.attributes || []).map((a: { slug: string }) => a.slug.toLowerCase().trim()).filter(Boolean);
+            if (attrs.length) {
+              const seen = new Set<string>();
+              const merged: string[] = [];
+              for (const a of [...attrs, ...ATTRIBUTE_OPTIONS.map((s) => s.toLowerCase())]) {
+                const lower = a.toLowerCase().trim();
+                if (!lower || seen.has(lower)) continue;
+                seen.add(lower);
+                merged.push(lower);
+              }
+              setAttributeOptions((prev) => {
+                if (prev.length === merged.length && prev.every((p, i) => p === merged[i])) return prev;
+                return merged;
+              });
+            }
+            try {
+              if (data.version) localStorage.setItem('dealmate:taxonomy-version', String(data.version));
+            } catch {}
           }
-
-          try {
-            if (data.version) localStorage.setItem('dealmate:taxonomy-version', String(data.version));
-          } catch {}
         }
 
-        if (!cancelled && merchRes.ok) {
-          const mData = await merchRes.json();
-          const enabled = (mData.merchants || []).filter((m: { enabled: boolean }) => m.enabled);
-          if (enabled.length) {
-            const next = enabled.map((m: { id: string; name: string }) => ({ id: m.id, label: m.name }));
-            setMerchantOptions((prev) => {
-              if (prev.length === next.length && prev.every((p, i) => p.id === next[i].id)) return prev;
-              return next;
-            });
+        if (!cancelled && merchRes && merchRes.ok) {
+          const mData = await merchRes.json().catch(() => null);
+          if (mData) {
+            const enabled = (mData.merchants || []).filter((m: { enabled: boolean }) => m.enabled);
+            if (enabled.length) {
+              const next = enabled.map((m: { id: string; name: string }) => ({ id: m.id, label: m.name }));
+              setMerchantOptions((prev) => {
+                if (prev.length === next.length && prev.every((p, i) => p.id === next[i].id)) return prev;
+                return next;
+              });
+            }
           }
         }
       } catch {
@@ -280,21 +311,21 @@ export function ProfileForm({ mode }: ProfileFormProps) {
     return leaf.split(/[-_]/).map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(' ');
   }
 
-  // Fallback relevance map when backend AI endpoint is unreachable (keeps old static behavior)
+  // Fallback relevance map when backend AI endpoint is unreachable — domain accurate, no black/portable for pet-food
   const ATTR_BY_TOP_LEVEL: Record<string, string[]> = {
-    electronics: ["oled","qled","mini-led","4k","8k","120hz-plus","55-inch","65-inch","75-inch","wireless","bluetooth","wifi-6","smart-tv","noise-cancelling","portable","lightweight","black"],
-    gaming: ["wireless","bluetooth","wifi-6","4k","8k","120hz-plus","noise-cancelling","portable","55-inch","65-inch","black","lightweight"],
-    home: ["cordless","portable","stackable","stainless-steel","steel","black","lightweight"],
-    outdoors: ["portable","cordless","stackable","lightweight","stainless-steel","black"],
-    tools: ["cordless","portable","stackable","stainless-steel","steel","black","lightweight"],
-    apparel: ["black","leather","lightweight","portable"],
-    baby: ["portable","lightweight","black","cordless"],
-    grocery: ["portable","black"],
-    beauty: ["portable","lightweight","black"],
-    auto: ["stainless-steel","steel","black","portable","lightweight","20-inch","cordless"],
-    travel: ["portable","lightweight","black","leather","stackable","20-inch","cordless"],
-    health: ["portable","lightweight","black","stainless-steel"],
-    pets: ["portable","lightweight","black","cordless"],
+    electronics: ["oled","qled","mini-led","4k","8k","120hz-plus","55-inch","65-inch","75-inch","wireless","bluetooth","wifi-6","smart-tv"],
+    gaming: ["wireless","bluetooth","wifi-6","4k","8k","120hz-plus","55-inch","65-inch"],
+    home: ["cordless","stainless-steel","steel","stackable"],
+    outdoors: ["portable","lightweight","waterproof","stainless-steel"],
+    tools: ["cordless","stainless-steel","steel"],
+    apparel: ["black","leather","cotton","lightweight"],
+    baby: ["organic","hypoallergenic","portable","lightweight"],
+    grocery: ["organic","gluten-free","natural"],
+    beauty: ["organic","hypoallergenic","fragrance-free","natural"],
+    auto: ["stainless-steel","steel","20-inch"],
+    travel: ["lightweight","leather","20-inch","waterproof","stackable"],
+    health: ["organic","natural","hypoallergenic"],
+    pets: ["organic","grain-free","high-protein","natural","hypoallergenic"],
     custom: [],
   };
 
@@ -316,18 +347,18 @@ export function ProfileForm({ mode }: ProfileFormProps) {
       setAiLoading(true);
       try {
         const catsParam = profile.categories.join(',');
-        const res = await fetch(buildApiUrl(`/v1/taxonomy/attributes/suggest?categories=${encodeURIComponent(catsParam)}`), {
+        const res = await safeFetch(buildApiUrl(`/v1/taxonomy/attributes/suggest?categories=${encodeURIComponent(catsParam)}`), {
           cache: 'no-store',
           credentials: 'include',
         });
-        if (!res.ok) throw new Error(`AI suggest failed ${res.status}`);
-        const data = await res.json() as { suggested_attributes: { slug: string; label: string }[]; reason: string };
+        if (!res || !res.ok) throw new Error(`AI suggest failed ${res?.status ?? 'offline'}`);
+        const data = await res.json().catch(() => null) as { suggested_attributes: { slug: string; label: string }[]; reason: string } | null;
+        if (!data) throw new Error('AI suggest failed');
         if (cancelled) return;
         const slugs = (data.suggested_attributes || []).map((a) => a.slug.toLowerCase());
         setAiSuggestedAttrs(slugs);
         setAiReason(data.reason || '');
       } catch {
-        // Backend down or error -> fallback to static map logic (don't show error, just use local relevance)
         if (!cancelled) {
           setAiSuggestedAttrs(null);
           setAiReason('AI endpoint offline — using local relevance map');
@@ -345,13 +376,16 @@ export function ProfileForm({ mode }: ProfileFormProps) {
   const filteredAttributeOptions = useMemo(() => {
     // No category selected → no default suggestions (user request)
     if (profile.categories.length === 0) return [];
-    // If AI suggested available, use it (LLM/backend) - most accurate, closely related only
+    // If AI suggested available, use it (LLM/backend) - most accurate, union across all selected categories
     if (aiSuggestedAttrs) {
       if (aiSuggestedAttrs.length === 0) {
-        return [];
+        // Even when backend says no specific attrs, keep already-selected visible so they don't vanish
+        if (profile.attributes.length === 0) return [];
+        const selSet = new Set(profile.attributes.map((s) => s.toLowerCase()));
+        return attributeOptions.filter((opt) => selSet.has(opt.toLowerCase()));
       }
       const relevant = new Set(aiSuggestedAttrs.map((s) => s.toLowerCase()));
-      // Keep already selected visible extra so chips don't disappear, but don't add extra generic
+      // Keep already selected visible extra so chips don't disappear when adding a second category
       for (const sel of profile.attributes) relevant.add(sel.toLowerCase());
       return attributeOptions.filter((opt) => relevant.has(opt.toLowerCase()));
     }
@@ -370,21 +404,35 @@ export function ProfileForm({ mode }: ProfileFormProps) {
       if (top) topLevels.add(top);
       else topLevels.add(lower);
     }
-    if (topLevels.has('custom') || Array.from(topLevels).some((t) => !(t in ATTR_BY_TOP_LEVEL))) {
+    // For mixed known + custom, show known + generic, not generic only (fixes skincare disappearing)
+    const hasCustomOrUnknown = topLevels.has('custom') || Array.from(topLevels).some((t) => !(t in ATTR_BY_TOP_LEVEL));
+    if (hasCustomOrUnknown) {
       const genericOnly = new Set(["portable","lightweight","black"]);
-      return attributeOptions.filter((opt) => genericOnly.has(opt.toLowerCase()) || profile.attributes.map((x)=>x.toLowerCase()).includes(opt.toLowerCase()));
+      const relevant = new Set<string>();
+      for (const tl of topLevels) {
+        const attrs = ATTR_BY_TOP_LEVEL[tl] || [];
+        for (const a of attrs) relevant.add(a.toLowerCase());
+      }
+      // Merge known relevant + generic + always keep selected visible
+      for (const g of genericOnly) relevant.add(g);
+      for (const sel of profile.attributes) relevant.add(sel.toLowerCase());
+      // If we have known relevant, include them; else just generic+selected
+      return attributeOptions.filter((opt) => relevant.has(opt.toLowerCase()));
     }
     const relevant = new Set<string>();
     for (const tl of topLevels) {
       const attrs = ATTR_BY_TOP_LEVEL[tl] || [];
       for (const a of attrs) relevant.add(a.toLowerCase());
     }
+    // Always keep already-selected attributes visible so they don't disappear when adding categories
+    for (const sel of profile.attributes) relevant.add(sel.toLowerCase());
     if (relevant.size === 0) {
       const genericOnly = new Set(["portable","lightweight","black"]);
-      return attributeOptions.filter((opt) => genericOnly.has(opt.toLowerCase()) || profile.attributes.map((x)=>x.toLowerCase()).includes(opt.toLowerCase()));
+      for (const g of genericOnly) relevant.add(g);
+      return attributeOptions.filter((opt) => relevant.has(opt.toLowerCase()));
     }
     return attributeOptions.filter((opt) => relevant.has(opt.toLowerCase()));
-  }, [profile.categories, attributeOptions, aiSuggestedAttrs]);
+  }, [profile.categories, attributeOptions, aiSuggestedAttrs, profile.attributes]);
 
   function validateStep(currentStep: number): string | null {
     if (currentStep === 1) {
@@ -476,7 +524,7 @@ export function ProfileForm({ mode }: ProfileFormProps) {
 
     try {
       const csrf = getCsrfToken();
-      const res = await fetch(buildApiUrl('/v1/users/me/taste'), {
+      const res = await safeFetch(buildApiUrl('/v1/users/me/taste'), {
         method: 'PUT',
         headers: {
           'Content-Type': 'application/json',
@@ -485,6 +533,7 @@ export function ProfileForm({ mode }: ProfileFormProps) {
         credentials: 'include',
         body: JSON.stringify(payload),
       });
+      if (!res) throw new Error('Unable to reach service — backend may be down. Saved locally.');
       if (!res.ok) {
         if (res.status === 401) {
           redirectToLogin({ expired: true, next: mode === 'onboarding' ? '/onboarding' : '/profile' });
@@ -531,12 +580,13 @@ export function ProfileForm({ mode }: ProfileFormProps) {
   async function handlePreviewDigest() {
     setDigestPreview('checking…');
     try {
-      const res = await fetch(buildApiUrl('/v1/digest/preview'), {
+      const res = await safeFetch(buildApiUrl('/v1/digest/preview'), {
         credentials: 'include',
         cache: 'no-store',
       });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data?.error?.message || `Preview failed (${res.status})`);
+      if (!res) throw new Error('Backend unreachable — could not load preview.');
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error((data as any)?.error?.message || `Preview failed (${res.status})`);
       // `would_send: false` with a reason is a normal answer (§6.7), not an
       // error — a thin week is skipped rather than mailed empty.
       setDigestPreview(
@@ -554,11 +604,12 @@ export function ProfileForm({ mode }: ProfileFormProps) {
     setMessage('Refreshing your ranking…');
     try {
       const csrf = getCsrfToken();
-      const res = await fetch(buildApiUrl('/v1/users/me/taste/recompute'), {
+      const res = await safeFetch(buildApiUrl('/v1/users/me/taste/recompute'), {
         method: 'POST',
         headers: csrf ? { 'X-CSRF-Token': csrf } : {},
         credentials: 'include',
       });
+      if (!res) throw new Error('Backend unreachable — could not recompute.');
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data?.error?.message || `Recompute failed (${res.status})`);
       setMessage(
@@ -641,21 +692,48 @@ export function ProfileForm({ mode }: ProfileFormProps) {
 
             <section className="rounded-3xl bg-white/70 p-4 md:p-5">
               <h2 className="font-display text-2xl font-semibold text-ink">Categories</h2>
-              <p className="mt-1 text-sm text-ink-secondary">Choose at least 1. You can add any custom category.</p>
+              <p className="mt-1 text-sm text-ink-secondary">Top-level only — like Slickdeals. Pick <span className="font-semibold">Electronics</span> to get all electronics including Laptop, TV, etc. Laptop lives under Electronics automatically.</p>
               <div className="mt-4 flex flex-wrap gap-2">
-                {categoryOptions.map((category) => {
-                  const selected = profile.categories.includes(category.id);
+                {(topLevelOptions.length > 0 ? topLevelOptions.filter((t) => t.id !== 'custom') : [
+                  { id: 'electronics', label: 'Electronics' },
+                  { id: 'home', label: 'Home' },
+                  { id: 'apparel', label: 'Clothing & Accessories' },
+                  { id: 'gaming', label: 'Gaming' },
+                  { id: 'outdoors', label: 'Outdoors & Sporting Goods' },
+                  { id: 'baby', label: 'Babies & Kids' },
+                  { id: 'grocery', label: 'Grocery' },
+                  { id: 'beauty', label: 'Health & Beauty' },
+                  { id: 'tools', label: 'Tools' },
+                  { id: 'auto', label: 'Autos' },
+                  { id: 'travel', label: 'Travel' },
+                  { id: 'pets', label: 'Pets' },
+                  { id: 'books', label: 'Books' },
+                ]).map((top) => {
+                  const selected = profile.categories.map((c) => c.toLowerCase()).includes(top.id.toLowerCase()) || 
+                                   profile.categories.some((c) => c.toLowerCase().startsWith(top.id.toLowerCase() + '.'));
                   return (
                     <button
-                      key={category.id}
+                      key={top.id}
                       type="button"
                       aria-pressed={selected}
-                      onClick={() => updateProfile({ categories: toggleValue(profile.categories, category.id) })}
+                      onClick={() => {
+                        // If any leaf under this top is selected, clear them and select top; else toggle top
+                        const topLower = top.id.toLowerCase();
+                        const hasLeaf = profile.categories.some((c) => c.toLowerCase().startsWith(topLower + '.'));
+                        const hasTop = profile.categories.map((c) => c.toLowerCase()).includes(topLower);
+                        if (hasLeaf) {
+                          // Replace leaf selections under this top with top itself
+                          const filtered = profile.categories.filter((c) => !c.toLowerCase().startsWith(topLower + '.') && c.toLowerCase() !== topLower);
+                          updateProfile({ categories: [...filtered, top.id] });
+                        } else {
+                          updateProfile({ categories: toggleValue(profile.categories, top.id) });
+                        }
+                      }}
                       className={selected
-                        ? 'rounded-full bg-fb px-4 py-2 text-sm font-semibold text-white shadow-[0_3px_12px_rgba(8,102,255,0.22)]'
-                        : 'rounded-full border border-border bg-white px-4 py-2 text-sm font-semibold text-ink hover:border-fb/40'}
+                        ? 'rounded-full bg-fb px-5 py-2.5 text-sm font-semibold text-white shadow-[0_3px_12px_rgba(8,102,255,0.22)]'
+                        : 'rounded-full border border-border bg-white px-5 py-2.5 text-sm font-semibold text-ink hover:border-fb/40 hover:bg-fb-light'}
                     >
-                      {category.label}
+                      {top.label} {selected ? '✓' : '+'}
                     </button>
                   );
                 })}
@@ -939,21 +1017,46 @@ export function ProfileForm({ mode }: ProfileFormProps) {
             <>
               <section className="rounded-3xl bg-white/70 p-4 md:p-5">
                 <h2 className="font-display text-2xl font-semibold text-ink">Step 1 — Categories</h2>
-                <p className="mt-1 text-sm text-ink-secondary">Choose at least 1 to personalize your feed. You can add any custom category.</p>
+                <p className="mt-1 text-sm text-ink-secondary">Top-level only — like Slickdeals. Pick Electronics to automatically include Laptop, TV, etc.</p>
                 <div className="mt-4 flex flex-wrap gap-2">
-                  {categoryOptions.map((category) => {
-                    const selected = profile.categories.includes(category.id);
+                  {(topLevelOptions.length > 0 ? topLevelOptions.filter((t) => t.id !== 'custom') : [
+                    { id: 'electronics', label: 'Tech & Electronics' },
+                    { id: 'home', label: 'Home & Home Improvement' },
+                    { id: 'apparel', label: 'Clothing & Accessories' },
+                    { id: 'gaming', label: 'Video Games' },
+                    { id: 'outdoors', label: 'Sporting Goods' },
+                    { id: 'baby', label: 'Babies & Kids' },
+                    { id: 'grocery', label: 'Grocery' },
+                    { id: 'beauty', label: 'Health & Beauty' },
+                    { id: 'tools', label: 'Tools' },
+                    { id: 'auto', label: 'Autos' },
+                    { id: 'travel', label: 'Travel & Vacations' },
+                    { id: 'pets', label: 'Pets' },
+                    { id: 'books', label: 'Books & Magazines' },
+                  ]).map((top) => {
+                    const selected = profile.categories.map((c) => c.toLowerCase()).includes(top.id.toLowerCase()) ||
+                                     profile.categories.some((c) => c.toLowerCase().startsWith(top.id.toLowerCase() + '.'));
                     return (
                       <button
-                        key={category.id}
+                        key={top.id}
                         type="button"
                         aria-pressed={selected}
-                        onClick={() => updateProfile({ categories: toggleValue(profile.categories, category.id) })}
+                        onClick={() => {
+                          const topLower = top.id.toLowerCase();
+                          const hasLeaf = profile.categories.some((c) => c.toLowerCase().startsWith(topLower + '.'));
+                          const hasTop = profile.categories.map((c) => c.toLowerCase()).includes(topLower);
+                          if (hasLeaf) {
+                            const filtered = profile.categories.filter((c) => !c.toLowerCase().startsWith(topLower + '.') && c.toLowerCase() !== topLower);
+                            updateProfile({ categories: [...filtered, top.id] });
+                          } else {
+                            updateProfile({ categories: toggleValue(profile.categories, top.id) });
+                          }
+                        }}
                         className={selected
-                          ? 'rounded-full bg-fb px-4 py-2 text-sm font-semibold text-white shadow-[0_3px_12px_rgba(8,102,255,0.22)]'
-                          : 'rounded-full border border-border bg-white px-4 py-2 text-sm font-semibold text-ink hover:border-fb/40'}
+                          ? 'rounded-full bg-fb px-5 py-2.5 text-sm font-semibold text-white shadow-[0_3px_12px_rgba(8,102,255,0.22)]'
+                          : 'rounded-full border border-border bg-white px-5 py-2.5 text-sm font-semibold text-ink hover:border-fb/40 hover:bg-fb-light'}
                       >
-                        {category.label}
+                        {top.label} {selected ? '✓' : '+'}
                       </button>
                     );
                   })}

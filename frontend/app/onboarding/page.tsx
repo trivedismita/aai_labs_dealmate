@@ -11,14 +11,18 @@ export default async function OnboardingPage() {
   if (!cookieStore.has(SESSION_COOKIE)) {
     redirect('/auth/login?next=/onboarding');
   }
-  // Validate expiry server-side
+  // Validate expiry server-side — uses absolute backend URL via buildApiUrl (server-aware)
   try {
     const cookieHeader = cookieStore.toString();
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 3000);
     const res = await fetch(buildApiUrl('/v1/users/me'), {
       headers: { Cookie: cookieHeader },
       cache: 'no-store',
-    });
-    if (res.status === 401) {
+      signal: controller.signal,
+    }).catch(() => null as unknown as Response);
+    clearTimeout(timeout);
+    if (res && res.status === 401) {
       redirect('/auth/login?next=/onboarding&reason=expired');
     }
   } catch {

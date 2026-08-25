@@ -40,7 +40,8 @@ export function FeedClient({
   const [cursor, setCursor] = useState<string | null>(initialCursor);
   const [loadingMore, setLoadingMore] = useState(false);
   const [sortBy, setSortBy] = useState<SortBy>("relevance");
-  const [category, setCategory] = useState("");
+  const [category, setCategory] = useState(""); // single dropdown selection (further narrow)
+  const [profileCategories, setProfileCategories] = useState<string[]>([]); // all categories from taste profile
   // Search by deal name keywords — only active on For You tab, debounced backend fetch
   const [searchQuery, setSearchQuery] = useState("");
   const [isSearching, setIsSearching] = useState(false);
@@ -56,7 +57,14 @@ export function FeedClient({
   const [submitOpen, setSubmitOpen] = useState(false);
 
   const refetchFeed = useCallback(async () => {
-    const apiFeed = await fetchFeedFromApi({});
+    // When profile filter active, request larger candidate set so client filter has enough matches.
+    // Read from localStorage directly to avoid dep on profileCategories state (prevents infinite loop).
+    let needProfile = false;
+    try {
+      const p = getProfile();
+      needProfile = !!(p?.categories && p.categories.length > 0);
+    } catch {}
+    const apiFeed = await fetchFeedFromApi({ limit: needProfile ? 100 : 24 });
     if (apiFeed) {
       const overrides = getSavedOverrides();
       setDeals(
@@ -145,10 +153,18 @@ export function FeedClient({
   }
 
   useEffect(() => {
+    const tasteHandler = () => {
+      try {
+        const p = getProfile();
+        const cats = (p?.categories ?? []).map((c) => c.toLowerCase().trim()).filter(Boolean);
+        if (cats.length) setProfileCategories(cats);
+      } catch {}
+      void refetchFeed();
+    };
     const handler = () => {
       void refetchFeed();
     };
-    window.addEventListener("dealmate:taste-updated", handler);
+    window.addEventListener("dealmate:taste-updated", tasteHandler);
     window.addEventListener("dealmate:taxonomy-updated", handler);
     window.addEventListener("dealmate:feed-updated", handler);
     const onVisibility = async () => {
@@ -174,13 +190,13 @@ export function FeedClient({
       }
     }, 5 * 60 * 1000);
     return () => {
-      window.removeEventListener("dealmate:taste-updated", handler);
+      window.removeEventListener("dealmate:taste-updated", tasteHandler);
       window.removeEventListener("dealmate:taxonomy-updated", handler);
       window.removeEventListener("dealmate:feed-updated", handler);
       document.removeEventListener("visibilitychange", onVisibility);
       clearInterval(interval);
     };
-  }, [refetchFeed]);
+  }, []);
 
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect -- initial client-only hydration from localStorage + profile
@@ -189,21 +205,19 @@ export function FeedClient({
       const overrides = getSavedOverrides();
       return prev.map((d) => ({ ...d, isSaved: overrides[d.id] ?? d.isSaved }));
     });
-    // Auto-apply first selected category as filter after onboarding save (user request: show those deals first)
-    // This makes feed visibly filtered to user's taste immediately, like slickdeals personalized.
+    // Load all profile categories and apply as feed filter (user request: feed shows only selected categories)
     try {
       const p = getProfile();
-      const firstCat = p?.categories?.[0];
-      if (firstCat && !category) {
-        // eslint-disable-next-line react-hooks/set-state-in-effect -- set initial filter from saved profile
-        setCategory(firstCat.toLowerCase());
+      const cats = (p?.categories ?? []).map((c) => c.toLowerCase().trim()).filter(Boolean);
+      if (cats.length > 0) {
+        // eslint-disable-next-line react-hooks/set-state-in-effect -- hydrate profile categories
+        setProfileCategories(cats);
       }
     } catch {}
     void refreshAlertsCount();
     void (async () => {
       const me = await fetchMe();
       if (!me) {
-        // Public feed like slickdeals: stay on page, show login/signup if expired
         if (hasSessionHint()) {
           handleSessionExpired();
         }
@@ -212,22 +226,21 @@ export function FeedClient({
       const name = me.user.display_name || me.user.email.split("@")[0];
       setUserName(name);
       saveProfile({ email: me.user.email, displayName: name });
-      // If backend taste_profile has categories and no filter set, apply first as filter for immediate relevance
       try {
         const cats = (me.taste_profile as { categories?: string[] })?.categories || [];
-        if (cats.length > 0 && !category) {
+        const normalized = cats.map((c) => c.toLowerCase().trim()).filter(Boolean);
+        if (normalized.length > 0) {
           const p = getProfile();
           if (!p?.categories?.length) {
-            // Keep local profile in sync with server
-            saveProfile({ ...p, categories: cats } as any);
+            saveProfile({ ...p, categories: normalized } as any);
           }
-          // eslint-disable-next-line react-hooks/set-state-in-effect -- auto filter to first taste category
-          setCategory((prev) => prev || cats[0].toLowerCase());
+          // eslint-disable-next-line react-hooks/set-state-in-effect -- sync profile→feed filter
+          setProfileCategories((prev) => (prev.length ? prev : normalized));
         }
       } catch {}
     })();
     void refetchFeed();
-  }, [refetchFeed]);
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -359,11 +372,25 @@ export function FeedClient({
     return deals;
   }, [deals, savedDeals, tab, collabDealIds]);
 
-  const categories = useMemo(() => categoryOptions(tabDeals, taxonomy), [tabDeals, taxonomy]);
+  // Base feed filtered by profile categories (user request: after selecting profile categories, feed shows only those)
+  // Applied only on For You tab — Saved/Following/Alerts have their own semantics.
+  const filteredByProfile = useMemo(() => {
+    if (tab !== "for_you") return tabDeals;
+    if (profileCategories.length === 0) return tabDeals;
+    // Use applyFilters for subtree matching (electronics matches electronics.tv etc.)
+    return applyFilters(tabDeals, {
+      ...DEFAULT_FILTERS,
+      categories: profileCategories,
+    });
+  }, [tabDeals, profileCategories, tab]);
+
+  const categories = useMemo(() => categoryOptions(filteredByProfile, taxonomy), [filteredByProfile, taxonomy]);
   const activeCategory = categories.some((c) => c.slug === category) ? category : "";
 
   const visible = useMemo(() => {
-    const baseFiltered = applyFilters(tabDeals, {
+    // filteredByProfile already enforces profileCategories for For You.
+    // Dropdown `activeCategory` further narrows within it; empty = show all profile-matching deals.
+    const baseFiltered = applyFilters(filteredByProfile, {
       ...DEFAULT_FILTERS,
       q: tab === "for_you" ? searchQuery : "",
       sortBy,
@@ -393,16 +420,17 @@ export function FeedClient({
       }
     } catch {}
     return baseFiltered;
-  }, [tabDeals, sortBy, activeCategory, searchQuery, tab]);
+  }, [filteredByProfile, sortBy, activeCategory, searchQuery, tab]);
 
   const counts = useMemo(
     () => ({
-      for_you: deals.length,
+      // When profile filter active, show filtered count so user sees effect (e.g. 12/613 for their cats)
+      for_you: tab === "for_you" && profileCategories.length > 0 ? filteredByProfile.length : deals.length,
       following: collabDealIds?.size ?? similarUsers?.length ?? 0,
       saved: savedDeals?.length ?? deals.filter((d) => d.isSaved).length,
       alerts: alertsCount,
     }),
-    [deals, savedDeals, alertsCount, collabDealIds, similarUsers],
+    [deals, savedDeals, alertsCount, collabDealIds, similarUsers, filteredByProfile, profileCategories, tab],
   );
 
   return (
@@ -508,11 +536,61 @@ export function FeedClient({
               Clear search
             </button>
           </div>
+        ) : profileCategories.length > 0 && filteredByProfile.length === 0 ? (
+          <div className="glass flex flex-col items-center gap-3 rounded-2xl px-6 py-16 text-center">
+            <span className="text-4xl" aria-hidden="true">🛍️</span>
+            <p className="font-display text-lg font-semibold text-ink">No deals match your profile categories</p>
+            <p className="max-w-sm text-sm text-ink-secondary">
+              You selected: {profileCategories.join(", ")}. No current deals match. Try adding more categories in your profile or clear the filter.
+            </p>
+            <div className="mt-2 flex gap-2">
+              <button
+                onClick={() => setProfileCategories([])}
+                className="rounded-full bg-white border border-border px-4 py-2 text-[13px] font-semibold text-ink hover:border-fb/40"
+              >
+                Show all deals
+              </button>
+              <button
+                onClick={() => router.push("/profile")}
+                className="rounded-full bg-fb px-4 py-2 text-[13px] font-semibold text-white hover:bg-fb-hover"
+              >
+                Edit profile
+              </button>
+            </div>
+          </div>
         ) : (
-          <EmptyState onAction={activeCategory ? () => setCategory("") : undefined} />
+          <EmptyState onAction={activeCategory ? () => setCategory("") : profileCategories.length ? () => setProfileCategories([]) : undefined} />
         )
       ) : (
         <>
+          {tab === "for_you" && profileCategories.length > 0 && (
+            <div className="mb-4 flex flex-wrap items-center gap-2 rounded-2xl bg-fb-light px-4 py-2.5">
+              <span className="text-xs font-semibold text-fb">Filtered by your profile:</span>
+              <div className="flex flex-wrap gap-1.5">
+                {profileCategories.map((c) => (
+                  <span key={c} className="rounded-full bg-white px-2.5 py-1 text-xs font-medium text-ink border border-fb/20">
+                    {c}
+                  </span>
+                ))}
+              </div>
+              <button
+                onClick={() => {
+                  setProfileCategories([]);
+                  try {
+                    const p = getProfile();
+                    if (p) {
+                      // keep in memory but clear filter for this session
+                      // Don't wipe localStorage — just clear UI filter
+                    }
+                  } catch {}
+                }}
+                className="ml-2 text-xs font-semibold text-fb underline hover:text-fb-hover"
+              >
+                Clear
+              </button>
+              <span className="text-xs text-ink-tertiary">({filteredByProfile.length} deals)</span>
+            </div>
+          )}
           {currentPersonalization === "fallback_popular" && !currentNeedsOnboarding && (
             <p className="mb-4 text-[13px] text-ink-secondary">
               Showing popular deals while your taste profile loads.

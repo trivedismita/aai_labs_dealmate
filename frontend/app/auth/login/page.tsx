@@ -4,7 +4,7 @@ import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { FormEvent, useState, useEffect, Suspense } from 'react';
 import { DealmateWordmark } from '../../../components/DealmateWordmark';
-import { buildApiUrl } from '../../../lib/api';
+import { buildApiUrl, safeFetch } from '../../../lib/api';
 import { getProfile, saveProfile } from '../../../lib/profile';
 
 interface AuthApiResponse {
@@ -47,12 +47,8 @@ function LoginForm() {
   useEffect(() => {
     let cancelled = false;
     async function checkHealth() {
-      try {
-        const res = await fetch(buildApiUrl('/health'), { cache: 'no-store' });
-        if (!cancelled) setBackendStatus(res.ok ? 'ok' : 'down');
-      } catch {
-        if (!cancelled) setBackendStatus('down');
-      }
+      const res = await safeFetch(buildApiUrl('/health'), { cache: 'no-store' });
+      if (!cancelled) setBackendStatus(res && res.ok ? 'ok' : 'down');
     }
     void checkHealth();
     return () => { cancelled = true; };
@@ -74,7 +70,7 @@ function LoginForm() {
     setIsSubmitting(true);
     try {
       const csrf = getCsrfToken();
-      const resp = await fetch(buildApiUrl('/v1/auth/login'), {
+      const resp = await safeFetch(buildApiUrl('/v1/auth/login'), {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -83,6 +79,10 @@ function LoginForm() {
         credentials: 'include',
         body: JSON.stringify({ email, password }),
       });
+      if (!resp) {
+        setError(`Unable to reach login service at ${buildApiUrl('/v1/auth/login')} (Failed to fetch). Is backend running? Check ${buildApiUrl('/health')} and ensure FRONTEND_ORIGIN is allowed.`);
+        return;
+      }
       if (!resp.ok) {
         const data = (await resp.json().catch(() => ({}))) as AuthApiResponse;
         // Including 404. That used to fall through to the localStorage mirror
@@ -105,6 +105,7 @@ function LoginForm() {
           });
           try {
             window.dispatchEvent(new CustomEvent('dealmate:auth-changed'));
+            window.dispatchEvent(new CustomEvent('dealmate:profile-updated'));
           } catch {}
           // Honor ?next param if present, but only if onboarding is done. If not onboarded, onboarding takes precedence.
           if (!data.user.onboarding_completed) {
@@ -114,6 +115,8 @@ function LoginForm() {
           } else {
             router.push('/feed');
           }
+          // Ensure server components re-read cookies (session) and header updates
+          router.refresh();
           return;
         }
         // ok but no user — fall through to error handled below

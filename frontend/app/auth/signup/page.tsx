@@ -4,7 +4,7 @@ import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import React, { FormEvent, useState, Suspense } from 'react';
 import { DealmateWordmark } from '../../../components/DealmateWordmark';
-import { buildApiUrl } from '../../../lib/api';
+import { buildApiUrl, safeFetch } from '../../../lib/api';
 import { saveProfile } from '../../../lib/profile';
 
 interface AuthApiResponse {
@@ -36,12 +36,8 @@ function SignupForm() {
   React.useEffect(() => {
     let cancelled = false;
     async function checkHealth() {
-      try {
-        const res = await fetch(buildApiUrl('/health'), { cache: 'no-store' });
-        if (!cancelled) setBackendStatus(res.ok ? 'ok' : 'down');
-      } catch {
-        if (!cancelled) setBackendStatus('down');
-      }
+      const res = await safeFetch(buildApiUrl('/health'), { cache: 'no-store' });
+      if (!cancelled) setBackendStatus(res && res.ok ? 'ok' : 'down');
     }
     void checkHealth();
     return () => { cancelled = true; };
@@ -68,7 +64,7 @@ function SignupForm() {
     setIsSubmitting(true);
     try {
       const csrf = getCsrfToken();
-      const resp = await fetch(buildApiUrl('/v1/users'), {
+      const resp = await safeFetch(buildApiUrl('/v1/users'), {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -77,6 +73,10 @@ function SignupForm() {
         credentials: 'include',
         body: JSON.stringify({ email, display_name: displayName || email.split('@')[0], password }),
       });
+      if (!resp) {
+        setError(`Unable to reach signup service at ${buildApiUrl('/v1/users')} (Failed to fetch). Is backend running? Try: docker compose up — backend should be at ${buildApiUrl('/health')}`);
+        return;
+      }
       // `&& resp.status !== 404` used to be here, letting a 404 continue to
       // onboarding as though the account had been created. That dated from
       // when POST /v1/users was a stub; it is real now, so a non-2xx means no
@@ -89,18 +89,22 @@ function SignupForm() {
       }
 
       // Sync header with session: persist display_name/email so UserMenu shows correct initial (not hard-coded K)
-      saveProfile({ displayName: displayName || email.split('@')[0], email });
+      // Save with updatedAt now so header can read immediately
+      saveProfile({ displayName: displayName || email.split('@')[0], email, categories: [] });
       try {
         window.dispatchEvent(new CustomEvent('dealmate:auth-changed'));
+        window.dispatchEvent(new CustomEvent('dealmate:profile-updated'));
+        // Also persist for other tabs
+        localStorage.setItem('dealmate:auth-updated-at', String(Date.now()));
       } catch {}
 
       // Honor next param only if it's onboarding or feed - onboarding is default after signup
       if (nextParam && nextParam !== '/auth/login' && nextParam !== '/auth/signup' && nextParam !== '/onboarding') {
-        // After signup we still go to onboarding first, but if next was explicitly /feed? We go onboarding as that is required flow
         router.push('/onboarding');
       } else {
         router.push('/onboarding');
       }
+      router.refresh();
       return;
     } catch (err) {
       // No fall-through: an unreachable server means no account was created,

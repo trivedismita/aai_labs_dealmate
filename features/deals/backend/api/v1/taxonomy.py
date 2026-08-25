@@ -75,8 +75,49 @@ def get_taxonomy(
 ) -> TaxonomyResponse:
     try:
         snapshot = read_taxonomy(db)
+        seed_snap = seed_snapshot()
+        # Merge seed into DB snapshot if DB is stale (e.g. old migration with 27 attrs vs new 33)
+        # so new domain-accurate attrs (organic, grain-free etc.) appear immediately.
         if not snapshot.categories:
-            snapshot = seed_snapshot()
+            snapshot = seed_snap
+        else:
+            # Union categories/attributes by slug so new seed entries surface even on old DB,
+            # and update labels for existing slugs to reflect Slickdeals-like rename (e.g. Electronics -> Tech & Electronics)
+            from dataclasses import replace as dc_replace
+
+            existing_cats = {c.slug: c for c in snapshot.categories}
+            for c in seed_snap.categories:
+                if c.slug not in existing_cats:
+                    snapshot.categories.append(c)
+                else:
+                    # Update label if seed has newer Slickdeals-like label
+                    if existing_cats[c.slug].label != c.label:
+                        for idx, cat in enumerate(snapshot.categories):
+                            if cat.slug == c.slug:
+                                try:
+                                    snapshot.categories[idx] = dc_replace(
+                                        cat, label=c.label
+                                    )
+                                except Exception:
+                                    # Fallback for non-dataclass (seed)
+                                    snapshot.categories[idx] = (
+                                        type(cat)(
+                                            slug=cat.slug,
+                                            label=c.label,
+                                            parent=cat.parent,
+                                        )
+                                        if hasattr(cat, "parent")
+                                        else cat
+                                    )
+                                break
+            existing_attrs = {a.slug: a for a in snapshot.attributes}
+            for a in seed_snap.attributes:
+                if a.slug not in existing_attrs:
+                    snapshot.attributes.append(a)
+            existing_brands = {b.slug: b for b in snapshot.brands}
+            for b in seed_snap.brands:
+                if b.slug not in existing_brands:
+                    snapshot.brands.append(b)
     except Exception:
         try:
             db.rollback()
@@ -404,8 +445,14 @@ def list_attributes(
 ) -> list[AttributeOut]:
     try:
         snap = read_taxonomy(db)
+        seed_snap = seed_snapshot()
         if not snap.attributes:
-            snap = seed_snapshot()
+            snap = seed_snap
+        else:
+            existing = {a.slug: a for a in snap.attributes}
+            for a in seed_snap.attributes:
+                if a.slug not in existing:
+                    snap.attributes.append(a)
         return [
             AttributeOut(slug=a.slug, label=a.label, group=a.group)
             for a in snap.attributes
@@ -470,8 +517,8 @@ def create_attribute(
 # --- AI suggested attributes based on category selection ---
 
 # Relevance map for AI suggestion - top-level -> attribute slugs that are semantically relevant.
-# Improved to handle all top-levels including health, pets. For unknown/custom, returns generic only, not all.
-# In production this could be replaced by embedding similarity or LLM, but rule-based gives deterministic, fast suggestions.
+# Refined: each top-level only gets attrs that actually make sense for that domain.
+# For pets/grocery/beauty/health/baby, we now use domain-specific dietary/health attrs, NOT generic black/portable.
 _AI_ATTR_RELEVANCE: dict[str, list[str]] = {
     "electronics": [
         "oled",
@@ -487,10 +534,8 @@ _AI_ATTR_RELEVANCE: dict[str, list[str]] = {
         "bluetooth",
         "wifi-6",
         "smart-tv",
-        "noise-cancelling",
         "refurbished",
         "open-box",
-        "portable",
     ],
     "gaming": [
         "wireless",
@@ -499,10 +544,8 @@ _AI_ATTR_RELEVANCE: dict[str, list[str]] = {
         "4k",
         "8k",
         "120hz-plus",
-        "noise-cancelling",
         "refurbished",
         "open-box",
-        "portable",
         "55-inch",
         "65-inch",
     ],
@@ -510,61 +553,51 @@ _AI_ATTR_RELEVANCE: dict[str, list[str]] = {
         "cordless",
         "portable",
         "stackable",
-        "wireless",
-        "bluetooth",
         "stainless-steel",
         "steel",
         "black",
     ],
     "outdoors": [
-        "wireless",
-        "bluetooth",
         "portable",
-        "cordless",
-        "stackable",
         "lightweight",
+        "waterproof",
+        "cordless",
         "stainless-steel",
-        "black",
     ],
     "tools": [
         "cordless",
         "portable",
-        "stackable",
         "stainless-steel",
         "steel",
-        "black",
         "lightweight",
     ],
-    "apparel": ["black", "leather", "lightweight", "portable"],
-    "baby": ["portable", "lightweight", "black", "cordless"],
-    "grocery": ["portable", "black"],
-    "beauty": ["portable", "lightweight", "black"],
+    "apparel": ["black", "leather", "cotton", "lightweight"],
+    "baby": ["portable", "lightweight", "hypoallergenic", "organic"],
+    "grocery": ["organic", "gluten-free", "natural"],
+    "beauty": ["organic", "hypoallergenic", "fragrance-free", "natural"],
     "auto": [
-        "wireless",
-        "bluetooth",
-        "portable",
-        "cordless",
         "stainless-steel",
         "steel",
-        "black",
         "20-inch",
-        "lightweight",
+        "portable",
+        "cordless",
+        "black",
     ],
     "travel": [
         "portable",
         "lightweight",
-        "black",
         "leather",
         "stackable",
-        "cordless",
         "20-inch",
+        "waterproof",
     ],
-    "health": ["portable", "lightweight", "black", "stainless-steel"],
-    "pets": ["portable", "lightweight", "black", "cordless"],
+    "health": ["organic", "natural", "hypoallergenic"],
+    "pets": ["organic", "grain-free", "high-protein", "natural", "hypoallergenic"],
     "custom": [],
 }
 
-# Detailed leaf-level overrides for more precise AI suggestions (LLM-guided, no TV attrs for health)
+# Detailed leaf-level overrides for more precise AI suggestions — domain accurate.
+# No TV attrs leaking into health/pets; no black/lightweight/cordless for pet-food.
 _AI_ATTR_LEAF_OVERRIDES: dict[str, list[str]] = {
     "electronics.tv": [
         "oled",
@@ -577,9 +610,6 @@ _AI_ATTR_LEAF_OVERRIDES: dict[str, list[str]] = {
         "65-inch",
         "75-inch",
         "smart-tv",
-        "wireless",
-        "bluetooth",
-        "noise-cancelling",
     ],
     "electronics.laptop": [
         "4k",
@@ -588,97 +618,85 @@ _AI_ATTR_LEAF_OVERRIDES: dict[str, list[str]] = {
         "wifi-6",
         "portable",
         "lightweight",
-        "black",
     ],
     "electronics.audio": [
         "wireless",
         "bluetooth",
-        "noise-cancelling",
         "portable",
-        "black",
     ],
     "electronics.phone": [
         "wireless",
         "bluetooth",
         "wifi-6",
         "portable",
-        "black",
         "lightweight",
     ],
     "electronics.wearable": [
         "wireless",
         "bluetooth",
         "portable",
-        "black",
         "lightweight",
     ],
-    "gaming.console": ["4k", "8k", "120hz-plus", "wireless", "bluetooth", "black"],
+    "gaming.console": ["4k", "8k", "120hz-plus", "wireless", "bluetooth"],
     "gaming.pc": [
         "4k",
         "wireless",
         "bluetooth",
         "wifi-6",
-        "black",
-        "lightweight",
-        "portable",
+        "refurbished",
     ],
-    "gaming.games": ["portable", "black"],
+    "gaming.games": [],
     "home.kitchen": [
         "cordless",
-        "portable",
         "stainless-steel",
         "steel",
-        "black",
-        "lightweight",
     ],
-    "home.furniture": ["stackable", "portable", "black", "leather", "lightweight"],
+    "home.furniture": ["stackable", "leather", "cotton"],
     "home.appliance": [
         "cordless",
-        "portable",
-        "wireless",
         "stainless-steel",
         "steel",
-        "black",
     ],
-    "apparel.shoes": ["black", "leather", "lightweight", "portable"],
+    "apparel.shoes": ["black", "leather", "cotton", "lightweight"],
+    "apparel.mens": ["black", "cotton", "leather"],
+    "apparel.womens": ["black", "cotton", "leather"],
     "tools.power": [
         "cordless",
-        "portable",
         "stainless-steel",
         "steel",
-        "black",
-        "lightweight",
     ],
-    "health.supplement": ["portable", "lightweight", "black", "stainless-steel"],
-    "health.general": ["portable", "lightweight", "black"],
-    "pets.pet-food": ["portable", "lightweight", "black"],
-    "pets.general": ["portable", "lightweight", "black"],
-    "beauty.skincare": ["portable", "lightweight", "black"],
+    "health.supplement": ["organic", "natural", "gluten-free"],
+    "health.general": ["organic", "natural", "hypoallergenic"],
+    "pets.pet-food": [
+        "organic",
+        "grain-free",
+        "high-protein",
+        "natural",
+        "hypoallergenic",
+    ],
+    "pets.general": ["organic", "natural", "hypoallergenic"],
+    "beauty.skincare": ["organic", "hypoallergenic", "fragrance-free", "natural"],
     "auto.parts": [
         "stainless-steel",
         "steel",
         "20-inch",
-        "black",
-        "portable",
-        "lightweight",
     ],
     "travel.luggage": [
-        "portable",
         "lightweight",
-        "black",
         "leather",
         "stackable",
         "20-inch",
+        "waterproof",
     ],
-    "baby.gear": ["portable", "lightweight", "black", "cordless"],
+    "baby.gear": ["lightweight", "portable", "organic", "hypoallergenic"],
     "outdoors.camping": [
-        "portable",
         "lightweight",
-        "black",
-        "cordless",
+        "portable",
+        "waterproof",
         "stainless-steel",
     ],
-    "grocery.pantry": ["portable", "black"],
+    "outdoors.fitness": ["lightweight", "portable", "waterproof"],
+    "grocery.pantry": ["organic", "gluten-free", "natural"],
 }
 
 
@@ -703,15 +721,18 @@ def _llm_suggest_attributes(
             f"You are a taxonomy AI for a deals site. Given selected categories: [{cat_str}], "
             f"and allowed attribute slugs: [{allowed_str}], suggest which attributes are semantically relevant. "
             f"Rules: "
-            f"- For health (supplement, skincare, etc): AVOID tv/panel/resolution/size (oled,qled,mini-led,4k,8k,55-inch,smart-tv) "
-            f"and connectivity (bluetooth,wifi-6,wireless) and condition (refurbished,open-box) unless truly relevant — "
-            f"suggest only portable, lightweight, black, stainless-steel, steel if relevant. "
-            f"- For electronics.tv: suggest panel/resolution/size (oled,qled,4k,55-inch...). "
-            f"- For gaming: suggest wireless,bluetooth,4k,120hz,portable but NOT hardcover,leather,steel. "
-            f"- For custom/free-form unknown: suggest only generic portable,lightweight,black (no TV-specific). "
-            f"Return JSON with keys: suggested (list of slugs from allowed list) and reason (short string). "
-            f"Only return slugs from allowed list, no new slugs. Keep suggested 2-8 items, prefer specific over generic. "
-            f"Be precise: health should NOT get bluetooth,wifi-6,smart-tv,oeld,4k,hardcover,steel etc."
+            f"- electronics.tv: panel/resolution/size -> oled,qled,mini-led,4k,8k,120hz-plus,55-inch,65-inch,75-inch,smart-tv. "
+            f"- gaming: wireless,bluetooth,wifi-6,4k,8k,120hz-plus,refurbished,open-box — NOT leather,steel,black unless relevant. "
+            f"- pets/pet-food: organic,grain-free,high-protein,natural,hypoallergenic — NEVER black,lightweight,cordless,portable,steel,oeld,4k,bluetooth. "
+            f"- grocery/pantry: organic,gluten-free,natural — NOT black,portable,cordless,steel,tv attrs. "
+            f"- beauty/skincare: organic,hypoallergenic,fragrance-free,natural — NOT black,portable,steel,tv. "
+            f"- health/supplement: organic,natural,hypoallergenic,gluten-free — NOT tv,bluetooth,wifi-6,steel. "
+            f"- home/kitchen: cordless,stainless-steel,steel,stackable — NOT oled,4k. "
+            f"- travel/luggage: lightweight,20-inch,waterproof,leather,stackable — NOT tv. "
+            f"- custom/unknown: return empty or minimal generic only if truly relevant. "
+            f"Return JSON with keys: suggested (list from allowed) and reason. Keep 0-6 items, prefer domain-specific over generic. "
+            f"If no relevant attrs for category (e.g. pets with no pet attrs in allowed list), return empty list. "
+            f"Be precise: pets MUST NOT get black,lightweight,cordless,portable."
         )
 
         body = _json.dumps(
@@ -787,8 +808,14 @@ def suggest_attributes(
 ) -> SuggestAttributesResponse:
     try:
         snap = read_taxonomy(db)
+        seed_snap = seed_snapshot()
         if not snap.attributes:
-            snap = seed_snapshot()
+            snap = seed_snap
+        else:
+            existing = {a.slug: a for a in snap.attributes}
+            for a in seed_snap.attributes:
+                if a.slug not in existing:
+                    snap.attributes.append(a)
         all_attrs = snap.attributes
     except Exception:
         try:
@@ -866,11 +893,15 @@ def suggest_attributes(
             has_unknown = True
 
     if has_custom or has_unknown:
-        # For custom/free-form, return minimal generic (not all 27) to avoid TV noise
+        # For custom/free-form mixed with known, return KNOWN + generic, not generic only.
+        # Otherwise skincare attrs disappear when adding a custom category (user reported bug).
         generic_fallback = {"portable", "lightweight", "black"}
+        # Start with already-collected known relevant_slugs
+        merged_slugs = set(relevant_slugs)
+        merged_slugs.update(generic_fallback)
         suggested = []
         for attr in all_attrs:
-            if attr.slug.lower() in generic_fallback:
+            if attr.slug.lower() in merged_slugs:
                 suggested.append(
                     AttributeOut(
                         slug=attr.slug,
@@ -880,6 +911,13 @@ def suggest_attributes(
                         else attr.group,
                     )
                 )
+        # If we had known categories, reason should mention both
+        if relevant_slugs:
+            return SuggestAttributesResponse(
+                categories=raw_cats,
+                suggested_attributes=suggested,
+                reason=f"Mixed known ({', '.join(sorted(top_levels))}) + custom — showing {len(suggested)} relevant (known + generic)",
+            )
         return SuggestAttributesResponse(
             categories=raw_cats,
             suggested_attributes=suggested,
@@ -903,21 +941,16 @@ def suggest_attributes(
                 )
             )
 
-    # If filtering yields nothing, fallback to minimal generic (not all 27)
+    # If filtering yields nothing, return empty — don't pollute with generic black/portable for pet-food etc.
+    # Generic fallback only applies to custom/unknown which already returned above.
     if not suggested:
-        generic_fallback = {"portable", "lightweight", "black"}
-        suggested = [
-            AttributeOut(
-                slug=a.slug,
-                label=a.label,
-                group=a.group_name if hasattr(a, "group_name") else a.group,
-            )
-            for a in all_attrs
-            if a.slug.lower() in generic_fallback
-        ]
-        reason = f"No specific mapping for {', '.join(top_levels)} — showing minimal generic only"
-    else:
-        reason = f"AI suggested based on top-level categories: {', '.join(sorted(top_levels))} → {len(suggested)} relevant attributes"
+        # Known top-level but no specific attrs in DB yet — return empty rather than irrelevant generic
+        return SuggestAttributesResponse(
+            categories=raw_cats,
+            suggested_attributes=[],
+            reason=f"No specific attributes for {', '.join(sorted(top_levels or raw_cats))} — add custom attributes",
+        )
+    reason = f"AI suggested based on top-level categories: {', '.join(sorted(top_levels))} → {len(suggested)} relevant attributes"
 
     return SuggestAttributesResponse(
         categories=raw_cats,

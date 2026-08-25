@@ -96,9 +96,27 @@ _CATEGORY_HINTS: tuple[tuple[tuple[str, ...], str], ...] = (
         ("diaper", "baby formula", "baby food", "stroller", "car seat", "baby carrier"),
         "baby.gear",
     ),
-    # Electronics – specific, canonical slugs
+    # Electronics – specific, canonical slugs (includes networking like QGOO AC1300 adapter)
     (("television", " oled ", " qled ", " smart tv", " tv "), "electronics.tv"),
-    (("laptop", "notebook", "macbook", "chromebook"), "electronics.laptop"),
+    (
+        (
+            "laptop",
+            "notebook",
+            "macbook",
+            "chromebook",
+            "wifi adapter",
+            "wi-fi adapter",
+            "network adapter",
+            "wireless adapter",
+            "usb wifi",
+            "ac1300",
+            "ac1200",
+            "router",
+            "modem",
+            "wifi extender",
+        ),
+        "electronics.laptop",
+    ),
     (
         ("headphone", "earbud", "airpod", "airpods", "speaker", "soundbar", "earbuds"),
         "electronics.audio",

@@ -66,16 +66,19 @@ export function proxy(request: NextRequest) {
   return NextResponse.next();
 }
 
-// Matcher: run on all routes except static assets and image optimization
+// Matcher: run on all page routes, but explicitly exclude API proxies and health checks
+// to avoid interfering with Next.js rewrites to backend. Rewrites run after proxy,
+// so excluding v1/health/internal here lets them hit next.config.ts rewrites directly.
 export const config = {
   matcher: [
     /*
      * Match all request paths except for the ones starting with:
      * - _next/static (static files)
      * - _next/image (image optimization files)
+     * - v1, health, internal (proxied to backend via rewrites)
      * - favicon.ico (favicon file)
      * Match all pages, including / and /feed.
      */
-    '/((?!_next/static|_next/image|favicon.ico|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico|css|js)$).*)',
+    '/((?!_next/static|_next/image|v1|health|internal|favicon.ico|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico|css|js)$).*)',
   ],
 };

@@ -20,12 +20,12 @@ interface ForYouTabsProps {
   onSearchChange?: (q: string) => void;
 }
 
-const ALLOWED_TABS = new Set<FeedTab>(["for_you", "following", "saved", "alerts"]);
+const ALLOWED_TABS = new Set<FeedTab>(["for_you", "saved", "alerts"]);
 const ALLOWED_SORTS = new Set<SortBy>(["relevance", "discount", "priceAsc", "newest"]);
 
+// Following tab hidden for now — collab recall needs full hydration (currently filters only current page)
 const TABS: { id: FeedTab; label: string }[] = [
   { id: "for_you", label: "For you" },
-  { id: "following", label: "Following" },
   { id: "saved", label: "Saved" },
   { id: "alerts", label: "Alerts" },
 ];

@@ -17,12 +17,17 @@ export default async function FeedPage({ searchParams }: PageProps<"/feed">) {
       ? (requestedTab as FeedTab)
       : "for_you";
 
+  // Feed is PUBLIC like slickdeals.net — no redirect to login ever.
+  // Logged-out users see feed with Login/Sign up in AppHeader.
+  // Expired session is treated as logged-out: header switches to CTA, feed still renders.
+  const cookieStore = await cookies();
+  const cookieHeader = cookieStore.toString();
+
   let feed: FeedResponse | null = null;
   try {
     // Try real API first with forwarded cookies (so taste_vector vs fallback
     // reflects the actual user's onboarding state). Fallback to mock so
     // local dev and TestClient without DB still render.
-    const cookieHeader = (await cookies()).toString();
     const apiFeed = await fetchFeedFromApi({ cookieHeader, limit: PAGE_SIZE });
     feed = apiFeed ?? (await fetchFeed({ limit: PAGE_SIZE }));
   } catch {

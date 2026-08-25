@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { FormEvent, useEffect, useState } from 'react';
+import { FormEvent, useEffect, useMemo, useState } from 'react';
 import { DealmateWordmark } from '../../../components/DealmateWordmark';
 import {
   ATTRIBUTE_OPTIONS,
@@ -22,7 +22,7 @@ import {
   validatePriceRange,
   validateProfile,
 } from '../../../lib/profile';
-import { buildApiUrl, fetchMe } from '../../../lib/api';
+import { buildApiUrl, fetchMe, redirectToLogin } from '../../../lib/api';
 
 type Mode = 'onboarding' | 'profile';
 
@@ -125,6 +125,7 @@ export function ProfileForm({ mode }: ProfileFormProps) {
   const [error, setError] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [attrInput, setAttrInput] = useState('');
+  const [catInput, setCatInput] = useState('');
   const [digestPreview, setDigestPreview] = useState<string | null>(null);
   const [categoryOptions, setCategoryOptions] = useState(CATEGORY_OPTIONS);
   const [merchantOptions, setMerchantOptions] = useState(MERCHANT_OPTIONS);
@@ -143,7 +144,12 @@ export function ProfileForm({ mode }: ProfileFormProps) {
     let cancelled = false;
     async function loadSavedTaste() {
       const me = await fetchMe();
-      if (cancelled || !me) return;
+      if (cancelled) return;
+      if (!me) {
+        // Session expired while on onboarding/profile - redirect to login
+        redirectToLogin({ expired: true, next: mode === 'onboarding' ? '/onboarding' : '/profile' });
+        return;
+      }
       const saved = (me.taste_profile ?? {}) as TasteProfileWire;
       setProfile((current) =>
         buildProfile({
@@ -169,7 +175,7 @@ export function ProfileForm({ mode }: ProfileFormProps) {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [mode]);
 
   // Wire chips to backend taxonomy/merchants allowlists.
   // Cleanup: removed aggressive focus/visibilitychange listeners that caused flicker.
@@ -259,12 +265,136 @@ export function ProfileForm({ mode }: ProfileFormProps) {
     setProfile((current) => buildProfile({ ...current, ...partial, createdAt: current.createdAt }));
   }
 
+  function getMerchantLabel(id: string): string {
+    const found = merchantOptions.find((m) => m.id.toLowerCase() === id.toLowerCase());
+    if (found) return found.label;
+    // Fallback: pretty print slug (e.g., "bhphotovideo" -> "Bhphotovideo", "home-depot" -> "Home Depot")
+    return id.split(/[-_]/).map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(' ');
+  }
+
+  function getCategoryLabel(id: string): string {
+    const found = categoryOptions.find((c) => c.id.toLowerCase() === id.toLowerCase());
+    if (found) return found.label;
+    // Fallback: leaf part after dot, pretty
+    const leaf = id.split('.').pop() || id;
+    return leaf.split(/[-_]/).map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(' ');
+  }
+
+  // Fallback relevance map when backend AI endpoint is unreachable (keeps old static behavior)
+  const ATTR_BY_TOP_LEVEL: Record<string, string[]> = {
+    electronics: ["oled","qled","mini-led","4k","8k","120hz-plus","55-inch","65-inch","75-inch","wireless","bluetooth","wifi-6","smart-tv","noise-cancelling","refurbished","open-box","portable"],
+    gaming: ["wireless","bluetooth","wifi-6","4k","8k","120hz-plus","noise-cancelling","refurbished","open-box","portable","55-inch","65-inch"],
+    home: ["cordless","portable","stackable","wireless","refurbished","open-box","bluetooth","stainless-steel","steel"],
+    outdoors: ["wireless","bluetooth","portable","cordless","refurbished","open-box","stackable","lightweight","stainless-steel"],
+    tools: ["cordless","portable","wireless","bluetooth","refurbished","open-box","stackable","stainless-steel","steel"],
+    apparel: ["refurbished","open-box","portable","black","leather","lightweight"],
+    baby: ["portable","refurbished","open-box","wireless","cordless","lightweight","black"],
+    grocery: ["refurbished","open-box","portable"],
+    beauty: ["portable","wireless","refurbished","open-box","cordless","black","lightweight"],
+    auto: ["wireless","bluetooth","portable","refurbished","open-box","cordless","stainless-steel","steel","black","20-inch"],
+    travel: ["portable","wireless","bluetooth","refurbished","open-box","stackable","cordless","lightweight","black","leather"],
+    health: ["portable","refurbished","open-box","lightweight","stainless-steel","black"],
+    pets: ["portable","refurbished","open-box","cordless","lightweight","black"],
+    custom: [],
+  };
+
+  const [aiSuggestedAttrs, setAiSuggestedAttrs] = useState<string[] | null>(null);
+  const [aiReason, setAiReason] = useState<string>('');
+  const [aiLoading, setAiLoading] = useState(false);
+
+  // AI suggested attributes: refreshes when top-level category selection changes (calls backend)
+  useEffect(() => {
+    let cancelled = false;
+    const timeout = setTimeout(async () => {
+      if (profile.categories.length === 0) {
+        if (!cancelled) {
+          setAiSuggestedAttrs(null); // fallback to all
+          setAiReason('No category selected — showing all attributes');
+        }
+        return;
+      }
+      setAiLoading(true);
+      try {
+        const catsParam = profile.categories.join(',');
+        const res = await fetch(buildApiUrl(`/v1/taxonomy/attributes/suggest?categories=${encodeURIComponent(catsParam)}`), {
+          cache: 'no-store',
+          credentials: 'include',
+        });
+        if (!res.ok) throw new Error(`AI suggest failed ${res.status}`);
+        const data = await res.json() as { suggested_attributes: { slug: string; label: string }[]; reason: string };
+        if (cancelled) return;
+        const slugs = (data.suggested_attributes || []).map((a) => a.slug.toLowerCase());
+        setAiSuggestedAttrs(slugs);
+        setAiReason(data.reason || '');
+      } catch {
+        // Backend down or error -> fallback to static map logic (don't show error, just use local relevance)
+        if (!cancelled) {
+          setAiSuggestedAttrs(null);
+          setAiReason('AI endpoint offline — using local relevance map');
+        }
+      } finally {
+        if (!cancelled) setAiLoading(false);
+      }
+    }, 400); // debounce 400ms when user toggles categories quickly
+    return () => {
+      cancelled = true;
+      clearTimeout(timeout);
+    };
+  }, [profile.categories]);
+
+  const filteredAttributeOptions = useMemo(() => {
+    // If AI suggested available, use it (LLM/backend) - most accurate, refreshes on category change
+    if (aiSuggestedAttrs) {
+      if (aiSuggestedAttrs.length === 0) {
+        const genericOnly = new Set(["refurbished","open-box","portable"]);
+        return attributeOptions.filter((opt) => genericOnly.has(opt.toLowerCase()) || profile.attributes.map((x)=>x.toLowerCase()).includes(opt.toLowerCase()));
+      }
+      // Keep minimal generic + already selected visible, not bluetooth/wifi that is irrelevant for health
+      const generic = new Set(["refurbished","open-box","portable"]);
+      const relevant = new Set(aiSuggestedAttrs.map((s) => s.toLowerCase()));
+      for (const g of generic) relevant.add(g);
+      for (const sel of profile.attributes) relevant.add(sel.toLowerCase());
+      return attributeOptions.filter((opt) => relevant.has(opt.toLowerCase()));
+    }
+    // Fallback static map when AI endpoint unavailable
+    if (profile.categories.length === 0) return attributeOptions;
+    const topLevels = new Set<string>();
+    for (const raw of profile.categories) {
+      const lower = raw.toLowerCase().trim();
+      if (!lower) continue;
+      if (lower.startsWith('custom.')) {
+        topLevels.add('custom');
+        continue;
+      }
+      const parts = lower.split('.');
+      const top = parts[0];
+      if (top) topLevels.add(top);
+      else topLevels.add(lower);
+    }
+    if (topLevels.has('custom') || Array.from(topLevels).some((t) => !(t in ATTR_BY_TOP_LEVEL))) {
+      // For custom/unknown, show generic only (not all) to avoid irrelevant TV attrs
+      const genericOnly = new Set(["refurbished","open-box","portable","lightweight","black"]);
+      return attributeOptions.filter((opt) => genericOnly.has(opt.toLowerCase()) || profile.attributes.map((x)=>x.toLowerCase()).includes(opt.toLowerCase()));
+    }
+    const relevant = new Set<string>();
+    for (const tl of topLevels) {
+      const attrs = ATTR_BY_TOP_LEVEL[tl] || [];
+      for (const a of attrs) relevant.add(a.toLowerCase());
+    }
+    const generic = new Set(["wireless","bluetooth","refurbished","open-box","portable"]);
+    for (const g of generic) relevant.add(g);
+    if (relevant.size === 0) {
+      const genericOnly = new Set(["refurbished","open-box","portable","lightweight","black"]);
+      return attributeOptions.filter((opt) => genericOnly.has(opt.toLowerCase()));
+    }
+    return attributeOptions.filter((opt) => relevant.has(opt.toLowerCase()));
+  }, [profile.categories, attributeOptions, aiSuggestedAttrs]);
+
   function validateStep(currentStep: number): string | null {
     if (currentStep === 1) {
-      // Strict validation: require ≥3 categories per spec §6.1 and hardened tests.
-      // No fallback to 1+price — that was mock leniency removed.
-      if (profile.categories.length < 3) {
-        return 'Pick at least 3 categories to personalize your feed.';
+      // Relaxed: require ≥1 category (user asked to remove 3-minimum)
+      if (profile.categories.length < 1) {
+        return 'Pick at least 1 category to personalize your feed.';
       }
       const invalidAttr = profile.attributes.find((a) => !a || a.trim().length === 0);
       if (invalidAttr !== undefined) {
@@ -360,6 +490,10 @@ export function ProfileForm({ mode }: ProfileFormProps) {
         body: JSON.stringify(payload),
       });
       if (!res.ok) {
+        if (res.status === 401) {
+          redirectToLogin({ expired: true, next: mode === 'onboarding' ? '/onboarding' : '/profile' });
+          return;
+        }
         const data = await res.json().catch(() => ({}));
         const msg = data?.error?.message || `Taste save failed (${res.status})`;
         throw new Error(msg);
@@ -473,7 +607,6 @@ export function ProfileForm({ mode }: ProfileFormProps) {
             <div>
               <p className="text-sm font-semibold uppercase tracking-[0.22em] text-fb">Profile</p>
               <h1 className="mt-2 font-display text-[40px] font-bold leading-none tracking-tight text-ink md:text-[52px]">Taste profile</h1>
-              <p className="mt-3 max-w-2xl text-[15px] leading-7 text-ink-secondary">Update your preferences. These settings will later map to GET/PUT /v1/users/me/taste.</p>
             </div>
           </div>
 
@@ -512,7 +645,7 @@ export function ProfileForm({ mode }: ProfileFormProps) {
 
             <section className="rounded-3xl bg-white/70 p-4 md:p-5">
               <h2 className="font-display text-2xl font-semibold text-ink">Categories</h2>
-              <p className="mt-1 text-sm text-ink-secondary">Choose at least 3.</p>
+              <p className="mt-1 text-sm text-ink-secondary">Choose at least 1. You can add any custom category.</p>
               <div className="mt-4 flex flex-wrap gap-2">
                 {categoryOptions.map((category) => {
                   const selected = profile.categories.includes(category.id);
@@ -531,6 +664,54 @@ export function ProfileForm({ mode }: ProfileFormProps) {
                   );
                 })}
               </div>
+              <div className="mt-4 flex gap-2">
+                <input
+                  value={catInput}
+                  onChange={(e) => setCatInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && catInput.trim()) {
+                      e.preventDefault();
+                      const v = catInput.trim();
+                      const lower = v.toLowerCase();
+                      if (v && !profile.categories.map((x) => x.toLowerCase()).includes(lower)) {
+                        updateProfile({ categories: [...profile.categories, lower] });
+                      }
+                      setCatInput('');
+                    }
+                  }}
+                  className="h-11 flex-1 rounded-2xl border border-border bg-white px-3 text-sm outline-none focus:border-fb"
+                  placeholder="Add any category"
+                />
+                <button
+                  type="button"
+                  onClick={() => {
+                    const v = catInput.trim();
+                    const lower = v.toLowerCase();
+                    if (v && !profile.categories.map((x) => x.toLowerCase()).includes(lower)) {
+                      updateProfile({ categories: [...profile.categories, lower] });
+                      setCatInput('');
+                    }
+                  }}
+                  className="rounded-full bg-fb px-5 text-sm font-bold text-white"
+                >
+                  Add
+                </button>
+              </div>
+              <div className="mt-3 flex flex-wrap gap-2">
+                {profile.categories
+                  .filter((c) => !categoryOptions.some((opt) => opt.id.toLowerCase() === c.toLowerCase()))
+                  .map((c) => (
+                    <button
+                      key={c}
+                      type="button"
+                      onClick={() => updateProfile({ categories: profile.categories.filter((x) => x.toLowerCase() !== c.toLowerCase()) })}
+                      className="rounded-full bg-[#111322] px-3 py-1.5 text-sm font-semibold text-white"
+                    >
+                      {getCategoryLabel(c)} ×
+                    </button>
+                  ))}
+              </div>
+              <p className="mt-3 text-xs text-ink-secondary">{profile.categories.length} selected {profile.categories.length >= 1 ? '✓ complete' : '(need 1+)'}</p>
             </section>
 
             <section className="rounded-3xl bg-white/70 p-4 md:p-5">
@@ -584,9 +765,13 @@ export function ProfileForm({ mode }: ProfileFormProps) {
                 )}
               </div>
               <div className="mt-3">
-                <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-ink-secondary">Suggestions (live)</p>
+                <p className="mb-2 flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-ink-secondary">
+                  <span>AI Suggestions (live){profile.categories.length > 0 ? ` — based on ${profile.categories.map((c) => getCategoryLabel(c)).join(', ')}` : ''}</span>
+                  {aiLoading && <span className="h-3 w-3 animate-spin rounded-full border-2 border-fb border-t-transparent" aria-label="Loading AI suggestions" />}
+                </p>
+                {aiReason && <p className="mb-2 text-[11px] text-ink-tertiary">{aiReason}</p>}
                 <div className="flex flex-wrap gap-1">
-                  {attributeOptions.map((a) => {
+                  {filteredAttributeOptions.map((a) => {
                     const lower = a.toLowerCase();
                     const selected = profile.attributes.map((x) => x.toLowerCase()).includes(lower);
                     return (
@@ -607,105 +792,57 @@ export function ProfileForm({ mode }: ProfileFormProps) {
                       </button>
                     );
                   })}
+                  {filteredAttributeOptions.length === 0 && !aiLoading && (
+                    <span className="text-xs text-ink-secondary">No relevant attributes for selected categories — you can still type any above.</span>
+                  )}
                 </div>
               </div>
             </section>
 
-            <section className="grid gap-6 md:grid-cols-2">
-              <div className="rounded-3xl bg-white/70 p-4 md:p-5">
-                <h2 className="font-display text-2xl font-semibold text-ink">Budget</h2>
-                <div className="mt-4 grid gap-4 sm:grid-cols-2">
-                  <label className="grid gap-1.5 text-sm font-semibold text-ink">
-                    Min price
-                    <input
-                      type="number"
-                      min={0}
-                      max={100000}
-                      value={profile.priceMin}
-                      onChange={(event) => updateProfile({ priceMin: Number(event.target.value) })}
-                      className="h-11 rounded-2xl border border-border bg-white px-3 text-sm outline-none focus:border-fb"
-                    />
-                  </label>
-                  <label className="grid gap-1.5 text-sm font-semibold text-ink">
-                    Max price
-                    <input
-                      type="number"
-                      min={1}
-                      max={100000}
-                      value={profile.priceMax}
-                      onChange={(event) => updateProfile({ priceMax: Number(event.target.value) })}
-                      className="h-11 rounded-2xl border border-border bg-white px-3 text-sm outline-none focus:border-fb"
-                    />
-                  </label>
-                </div>
-                {(() => {
-                  const err = validatePriceRange(profile.priceMin, profile.priceMax);
-                  return err ? <p className="mt-2 text-xs font-semibold text-discount">{err}</p> : null;
-                })()}
-                <div className="mt-3 flex flex-wrap gap-2">
-                  {BUDGET_OPTIONS.map((b) => (
-                    <button
-                      key={b.id}
-                      type="button"
-                      aria-pressed={profile.budgetPreference === b.id}
-                      onClick={() => updateProfile({ budgetPreference: b.id })}
-                      className={profile.budgetPreference === b.id ? 'rounded-full bg-fb px-3 py-1.5 text-sm font-semibold text-white' : 'rounded-full border border-border bg-white px-3 py-1.5 text-sm font-semibold text-ink hover:border-fb/40'}
-                    >
-                      {b.label}
-                    </button>
-                  ))}
-                </div>
-                <p className="mt-3 text-xs text-ink-secondary">MVP uses USD only.</p>
-              </div>
-
-              <div className="rounded-3xl bg-white/70 p-4 md:p-5">
-                <h2 className="font-display text-2xl font-semibold text-ink">Weekly Digest</h2>
-                <p className="mt-1 text-sm text-ink-secondary">Top personal deals every Monday 9am in your timezone. Duplicate-send protected.</p>
-                <label className="mt-4 flex items-center gap-3 text-sm font-semibold text-ink">
+            <section className="rounded-3xl bg-white/70 p-4 md:p-5">
+              <h2 className="font-display text-2xl font-semibold text-ink">Budget</h2>
+              <div className="mt-4 grid gap-4 sm:grid-cols-2">
+                <label className="grid gap-1.5 text-sm font-semibold text-ink">
+                  Min price
                   <input
-                    type="checkbox"
-                    checked={profile.digestOptIn}
-                    onChange={(event) => updateProfile({ digestOptIn: event.target.checked })}
-                    className="h-5 w-5 rounded border-border text-fb"
+                    type="number"
+                    min={0}
+                    max={100000}
+                    value={profile.priceMin}
+                    onChange={(event) => updateProfile({ priceMin: Number(event.target.value) })}
+                    className="h-11 rounded-2xl border border-border bg-white px-3 text-sm outline-none focus:border-fb"
                   />
-                  Enable weekly digest
                 </label>
-
-                <div className="mt-4 grid gap-3">
-                  <label className="grid gap-1.5 text-sm font-semibold text-ink">
-                    Timezone (Location)
-                    <select
-                      value={COMMON_TIMEZONES.includes(profile.timezone) ? profile.timezone : 'America/Los_Angeles'}
-                      onChange={(event) => updateProfile({ timezone: event.target.value })}
-                      className="h-11 rounded-2xl border border-border bg-white px-3 text-sm outline-none focus:border-fb"
-                    >
-                      {COMMON_TIMEZONES.map((tz) => (
-                        <option key={tz} value={tz}>
-                          {tz}
-                        </option>
-                      ))}
-                      {!COMMON_TIMEZONES.includes(profile.timezone) && (
-                        <option value={profile.timezone}>{profile.timezone} (custom)</option>
-                      )}
-                    </select>
-                  </label>
-                  <p className="text-xs text-ink-secondary">Auto-detected: {getLocalTimezone()} — you can change it. Used to schedule the digest at 9am local time (§6.7).</p>
-                </div>
-
-                <div className="mt-4 flex flex-wrap items-center gap-3">
-                  <button
-                    type="button"
-                    onClick={handlePreviewDigest}
-                    className="rounded-full border border-border bg-white px-4 py-2 text-xs font-semibold text-ink hover:border-fb/40"
-                    disabled={!profile.digestOptIn}
-                    title={!profile.digestOptIn ? 'Enable digest to preview' : 'Preview this week'}
-                  >
-                    Preview this week&apos;s digest
-                  </button>
-                  {digestPreview && <span className="text-xs text-ink-secondary">{digestPreview}</span>}
-                </div>
-                {!profile.digestOptIn && <p className="mt-2 text-xs text-ink-secondary">Opt-in to enable preview — you are currently not subscribed.</p>}
+                <label className="grid gap-1.5 text-sm font-semibold text-ink">
+                  Max price
+                  <input
+                    type="number"
+                    min={1}
+                    max={100000}
+                    value={profile.priceMax}
+                    onChange={(event) => updateProfile({ priceMax: Number(event.target.value) })}
+                    className="h-11 rounded-2xl border border-border bg-white px-3 text-sm outline-none focus:border-fb"
+                  />
+                </label>
               </div>
+              {(() => {
+                const err = validatePriceRange(profile.priceMin, profile.priceMax);
+                return err ? <p className="mt-2 text-xs font-semibold text-discount">{err}</p> : null;
+              })()}
+              <div className="mt-3 flex flex-wrap gap-2">
+                {BUDGET_OPTIONS.map((b) => (
+                  <button
+                    key={b.id}
+                    type="button"
+                    aria-pressed={profile.budgetPreference === b.id}
+                    onClick={() => updateProfile({ budgetPreference: b.id })}
+                    className={profile.budgetPreference === b.id ? 'rounded-full bg-fb px-3 py-1.5 text-sm font-semibold text-white' : 'rounded-full border border-border bg-white px-3 py-1.5 text-sm font-semibold text-ink hover:border-fb/40'}
+                  >
+                    {b.label}
+                  </button>
+                ))}
+              </div>
+              <p className="mt-3 text-xs text-ink-secondary">MVP uses USD only.</p>
             </section>
 
             <section className="rounded-3xl bg-white/70 p-4 md:p-5">
@@ -778,7 +915,7 @@ export function ProfileForm({ mode }: ProfileFormProps) {
           <div>
             <p className="text-sm font-semibold uppercase tracking-[0.22em] text-fb">Step {step} of 3</p>
             <h1 className="mt-2 font-display text-[40px] font-bold leading-none tracking-tight text-ink md:text-[52px]">Tell us what you love — 90s</h1>
-            <p className="mt-3 max-w-2xl text-[15px] leading-7 text-ink-secondary">Powers cosine retrieval. Require ≥3 categories, 1+ merchant, valid budget. Skip shows empty feed + CTA (skippable).</p>
+            <p className="mt-3 max-w-2xl text-[15px] leading-7 text-ink-secondary">Powers cosine retrieval. Require ≥1 category, 1+ merchant, valid budget. Skip shows empty feed + CTA (skippable).</p>
             <div className="mt-4 h-2 w-full max-w-md overflow-hidden rounded-full bg-border">
               <div className="h-full bg-fb transition-all" style={{ width: `${(step / 3) * 100}%` }} />
             </div>
@@ -798,7 +935,7 @@ export function ProfileForm({ mode }: ProfileFormProps) {
             <>
               <section className="rounded-3xl bg-white/70 p-4 md:p-5">
                 <h2 className="font-display text-2xl font-semibold text-ink">Step 1 — Categories</h2>
-                <p className="mt-1 text-sm text-ink-secondary">Choose at least 3 to personalize your feed.</p>
+                <p className="mt-1 text-sm text-ink-secondary">Choose at least 1 to personalize your feed. You can add any custom category.</p>
                 <div className="mt-4 flex flex-wrap gap-2">
                   {categoryOptions.map((category) => {
                     const selected = profile.categories.includes(category.id);
@@ -817,7 +954,54 @@ export function ProfileForm({ mode }: ProfileFormProps) {
                     );
                   })}
                 </div>
-                <p className="mt-3 text-xs text-ink-secondary">{profile.categories.length}/{categoryOptions.length} selected {profile.categories.length >= 3 ? '✓ complete' : '(need 3+)'}</p>
+                <div className="mt-4 flex gap-2">
+                  <input
+                    value={catInput}
+                    onChange={(e) => setCatInput(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && catInput.trim()) {
+                        e.preventDefault();
+                        const v = catInput.trim();
+                        const lower = v.toLowerCase();
+                        if (v && !profile.categories.map((x) => x.toLowerCase()).includes(lower)) {
+                          updateProfile({ categories: [...profile.categories, lower] });
+                        }
+                        setCatInput('');
+                      }
+                    }}
+                    className="h-11 flex-1 rounded-2xl border border-border bg-white px-3 text-sm outline-none focus:border-fb"
+                    placeholder="Add any category, e.g. my custom stuff"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const v = catInput.trim();
+                      const lower = v.toLowerCase();
+                      if (v && !profile.categories.map((x) => x.toLowerCase()).includes(lower)) {
+                        updateProfile({ categories: [...profile.categories, lower] });
+                        setCatInput('');
+                      }
+                    }}
+                    className="rounded-full bg-fb px-5 text-sm font-bold text-white"
+                  >
+                    Add
+                  </button>
+                </div>
+                <div className="mt-3 flex flex-wrap gap-2">
+                  {profile.categories
+                    .filter((c) => !categoryOptions.some((opt) => opt.id.toLowerCase() === c.toLowerCase()))
+                    .map((c) => (
+                      <button
+                        key={c}
+                        type="button"
+                        onClick={() => updateProfile({ categories: profile.categories.filter((x) => x.toLowerCase() !== c.toLowerCase()) })}
+                        className="rounded-full bg-[#111322] px-3 py-1.5 text-sm font-semibold text-white"
+                      >
+                        {getCategoryLabel(c)} ×
+                      </button>
+                    ))}
+                </div>
+                <p className="mt-3 text-xs text-ink-secondary">{profile.categories.length} selected {profile.categories.length >= 1 ? '✓ complete' : '(need 1+)'}</p>
               </section>
               <section className="rounded-3xl bg-white/70 p-4 md:p-5">
                 <h2 className="font-display text-xl font-semibold text-ink">Attributes</h2>
@@ -870,9 +1054,13 @@ export function ProfileForm({ mode }: ProfileFormProps) {
                   )}
                 </div>
                 <div className="mt-3">
-                  <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-ink-secondary">Suggestions (live)</p>
+                  <p className="mb-2 flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-ink-secondary">
+                    <span>AI Suggestions (live){profile.categories.length > 0 ? ` — based on ${profile.categories.map((c) => getCategoryLabel(c)).join(', ')}` : ''} — refreshes when you change categories</span>
+                    {aiLoading && <span className="h-3 w-3 animate-spin rounded-full border-2 border-fb border-t-transparent" aria-label="Loading AI suggestions" />}
+                  </p>
+                  {aiReason && <p className="mb-2 text-[11px] text-ink-tertiary">{aiReason}</p>}
                   <div className="flex flex-wrap gap-1">
-                    {attributeOptions.map((a) => {
+                    {filteredAttributeOptions.map((a) => {
                       const lower = a.toLowerCase();
                       const selected = profile.attributes.map((x) => x.toLowerCase()).includes(lower);
                       return (
@@ -893,6 +1081,9 @@ export function ProfileForm({ mode }: ProfileFormProps) {
                         </button>
                       );
                     })}
+                    {filteredAttributeOptions.length === 0 && !aiLoading && (
+                      <span className="text-xs text-ink-secondary">No relevant attributes for selected top-level — you can still type any above.</span>
+                    )}
                   </div>
                 </div>
               </section>
@@ -985,12 +1176,12 @@ export function ProfileForm({ mode }: ProfileFormProps) {
                   ) : (
                     <>
                       <div className="rounded-2xl border border-border bg-white p-3">
-                        <div className="text-sm font-semibold text-ink">Preview: {profile.categories[0]} deal — ${profile.priceMax}</div>
-                        <div className="text-xs text-ink-secondary">{profile.merchants[0] || 'Best Buy'} · Why for you</div>
+                        <div className="text-sm font-semibold text-ink">Preview: {getCategoryLabel(profile.categories[0])} deal — ${profile.priceMax}</div>
+                        <div className="text-xs text-ink-secondary">{profile.merchants[0] ? getMerchantLabel(profile.merchants[0]) : 'Best Buy'} · Why for you</div>
                         <div className="mt-2 flex flex-wrap gap-1">
                           {profile.categories.slice(0, 2).map((c) => (
                             <span key={c} className="rounded-full bg-fb-light px-2 py-1 text-xs font-semibold text-fb">
-                              {c}
+                              {getCategoryLabel(c)}
                             </span>
                           ))}
                           <span className="rounded-full bg-fb-light px-2 py-1 text-xs font-semibold text-fb">Under ${profile.priceMax} USD</span>
@@ -1001,7 +1192,6 @@ export function ProfileForm({ mode }: ProfileFormProps) {
                           ))}
                         </div>
                       </div>
-                      <p className="text-xs text-ink-secondary">After Create, PUT /v1/users/me/taste → taste_vector → GET /feed returns why_for_you: {`{matched_categories, matched_attributes, budget_match}`}</p>
                     </>
                   )}
                 </div>

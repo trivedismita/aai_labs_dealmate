@@ -98,10 +98,12 @@ const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 export function isValidCategorySlug(slug: string): boolean {
   if (!slug) return false;
-  const lowered = slug.toLowerCase().trim();
-  if (!lowered) return false;
-  if (ALLOWED_CATEGORIES.has(lowered)) return true;
-  return CATEGORY_SLUG_RE.test(lowered);
+  const trimmed = slug.toLowerCase().trim();
+  if (!trimmed) return false;
+  if (trimmed.length > 100) return false;
+  // Allow any category (user request) - keep format check lenient, not strict taxonomy
+  // Accepts any non-empty string, including free-form like "My Custom Stuff"
+  return true;
 }
 
 export function isValidMerchantId(slug: string): boolean {
@@ -207,11 +209,11 @@ export function buildProfile(partial: Partial<TasteProfile>): TasteProfile {
 export function isProfileComplete(profile: Pick<TasteProfile, 'categories' | 'priceMin' | 'priceMax' | 'merchants'>) {
   const priceError = validatePriceRange(profile.priceMin, profile.priceMax);
   const hasValidPrice = priceError === null;
-  const hasValidCats = profile.categories.length >= 3 && profile.categories.every((c) => isValidCategorySlug(c));
+  const hasValidCats = profile.categories.length >= 1 && profile.categories.every((c) => isValidCategorySlug(c));
   const hasValidMerch =
     (profile as TasteProfile).merchants?.length >= 1 &&
     (profile as TasteProfile).merchants.every((m) => isValidMerchantId(m));
-  // Require all three hard gates per §6.1 and hardened test in test_security_hardening.py
+  // Relaxed: require 1+ category (was 3) per user request
   return hasValidCats && hasValidPrice && hasValidMerch;
 }
 
@@ -227,8 +229,8 @@ export function validateProfile(profile: TasteProfile): Record<string, string> {
     errors.displayName = 'Display name must be 1-50 characters.';
   }
 
-  if (profile.categories.length < 3) {
-    errors.categories = 'Pick at least 3 categories to personalize your feed.';
+  if (profile.categories.length < 1) {
+    errors.categories = 'Pick at least 1 category to personalize your feed.';
   } else {
     const invalidCat = profile.categories.find((c) => !isValidCategorySlug(c));
     if (invalidCat) errors.categories = `Invalid category: ${invalidCat}`;

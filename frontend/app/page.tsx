@@ -1,7 +1,7 @@
 import { redirect } from 'next/navigation';
 
-// The feed is the product. There is no marketing page to land on, and a 404 at
-// the root is the first thing anyone running this locally would hit.
+// Feed is public product page - logged-out users see feed with login/signup CTA in header.
+// Root always goes to feed; auth handling (expired session redirect) lives in feed/page.tsx server guard and client guard.
 export default function RootPage() {
   redirect('/feed');
 }

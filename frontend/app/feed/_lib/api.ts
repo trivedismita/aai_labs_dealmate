@@ -68,7 +68,10 @@ export async function fetchFeedFromApi(opts: {
       credentials: "include",
       cache: "no-store",
     });
-    if (!res.ok) return null;
+    if (!res.ok) {
+      // Feed is public - 401 should not happen for anonymous (backend OptionalUser), but if it does, treat as fallback to mock
+      return null;
+    }
     const data = (await res.json()) as FeedResponse;
     // Basic shape guard: deals must be array
     if (!Array.isArray((data as unknown as { deals: unknown }).deals)) return null;
@@ -92,7 +95,12 @@ export async function fetchSavedDeals(): Promise<FeedResponse["deals"] | null> {
       credentials: "include",
       cache: "no-store",
     });
-    if (!res.ok) return null;
+    if (!res.ok) {
+      if (res.status === 401 && typeof window !== 'undefined') {
+        // Don't redirect immediately for saved - but if user explicitly on saved tab, the main guard via fetchMe will handle
+      }
+      return null;
+    }
     const data = (await res.json()) as { deals?: FeedResponse["deals"] };
     return Array.isArray(data.deals) ? data.deals : null;
   } catch {

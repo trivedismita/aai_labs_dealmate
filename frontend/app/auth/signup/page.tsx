@@ -1,8 +1,8 @@
 'use client';
 
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
-import { FormEvent, useState } from 'react';
+import { useRouter, useSearchParams } from 'next/navigation';
+import React, { FormEvent, useState, Suspense } from 'react';
 import { DealmateWordmark } from '../../../components/DealmateWordmark';
 import { buildApiUrl } from '../../../lib/api';
 import { saveProfile } from '../../../lib/profile';
@@ -13,13 +13,39 @@ interface AuthApiResponse {
   };
 }
 
-export default function SignupPage() {
+function getSafeNextParam(next: string | null): string | null {
+  if (!next) return null;
+  if (!next.startsWith('/') || next.startsWith('//')) return null;
+  return next;
+}
+
+function SignupForm() {
   const router = useRouter();
+  const searchParams = useSearchParams();
+  const nextParam = getSafeNextParam(searchParams.get('next'));
   const [email, setEmail] = useState('');
   const [displayName, setDisplayName] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [backendStatus, setBackendStatus] = useState<'checking' | 'ok' | 'down'>('checking');
+
+  // Slickdeals-like public feed means signup can be attempted anytime, but if backend is down we show banner
+  // to avoid cryptic "Unable to reach" after submit.
+  // eslint-disable-next-line react-hooks/set-state-in-effect -- initial mount check
+  React.useEffect(() => {
+    let cancelled = false;
+    async function checkHealth() {
+      try {
+        const res = await fetch(buildApiUrl('/health'), { cache: 'no-store' });
+        if (!cancelled) setBackendStatus(res.ok ? 'ok' : 'down');
+      } catch {
+        if (!cancelled) setBackendStatus('down');
+      }
+    }
+    void checkHealth();
+    return () => { cancelled = true; };
+  }, []);
 
   function getCsrfToken(): string | null {
     if (typeof document === 'undefined') return null;
@@ -64,14 +90,31 @@ export default function SignupPage() {
 
       // Sync header with session: persist display_name/email so UserMenu shows correct initial (not hard-coded K)
       saveProfile({ displayName: displayName || email.split('@')[0], email });
+      try {
+        window.dispatchEvent(new CustomEvent('dealmate:auth-changed'));
+      } catch {}
 
-      router.push('/onboarding');
+      // Honor next param only if it's onboarding or feed - onboarding is default after signup
+      if (nextParam && nextParam !== '/auth/login' && nextParam !== '/auth/signup' && nextParam !== '/onboarding') {
+        // After signup we still go to onboarding first, but if next was explicitly /feed? We go onboarding as that is required flow
+        router.push('/onboarding');
+      } else {
+        router.push('/onboarding');
+      }
       return;
-    } catch {
+    } catch (err) {
       // No fall-through: an unreachable server means no account was created,
       // and routing to onboarding would have the user configure a profile that
       // has nowhere to be saved.
-      setError('Unable to reach the signup service. Please try again.');
+      const apiUrl = buildApiUrl('/v1/users');
+      const healthUrl = buildApiUrl('/health');
+      const details = err instanceof Error ? err.message : String(err);
+      // Failed to fetch is typical when backend not running or CORS blocks credentials
+      if (details.includes('Failed to fetch') || details.includes('NetworkError') || details.includes('Load failed')) {
+        setError(`Unable to reach signup service at ${apiUrl} (${details}). Is backend running? Try: docker compose up — backend should be at ${healthUrl} and FRONTEND_ORIGIN=${typeof window !== 'undefined' ? window.location.origin : 'http://localhost:3000'} must be in ALLOWED_ORIGINS.`);
+      } else {
+        setError(`Signup failed: ${details} (API: ${apiUrl})`);
+      }
     } finally {
       setIsSubmitting(false);
     }
@@ -99,6 +142,11 @@ export default function SignupPage() {
             <p className="mt-4 max-w-md text-[15px] leading-7 text-ink-secondary">
               Sign up with email and password, then tell Dealmate what categories, stores, and price ranges matter to you.
             </p>
+            {backendStatus === 'down' && (
+              <p className="mt-4 rounded-2xl bg-discount-bg px-3 py-2 text-sm font-medium text-discount" role="alert">
+                Backend unreachable at {buildApiUrl('/health')}. Run <code className="rounded bg-white/70 px-1">docker compose up</code> or check NEXT_PUBLIC_API_BASE and FRONTEND_ORIGIN CORS.
+              </p>
+            )}
             <p className="mt-5 text-sm text-ink-secondary">
               Already have an account? <Link className="font-semibold text-fb" href="/auth/login">Log in</Link>
             </p>
@@ -161,5 +209,13 @@ export default function SignupPage() {
         </div>
       </section>
     </main>
+  );
+}
+
+export default function SignupPage() {
+  return (
+    <Suspense fallback={<div className="mx-auto flex min-h-screen w-full max-w-[920px] items-center px-4 py-10"><p className="text-sm text-ink-secondary">Loading…</p></div>}>
+      <SignupForm />
+    </Suspense>
   );
 }

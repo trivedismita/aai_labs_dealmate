@@ -1,9 +1,33 @@
 import { AppHeader } from '../../components/AppHeader';
-import Link from 'next/link';
+import { cookies } from 'next/headers';
+import { redirect } from 'next/navigation';
+import { buildApiUrl } from '../../lib/api';
 
 export const dynamic = 'force-dynamic';
 
-export default function AlertsPage() {
+const SESSION_COOKIE = 'dealmate_session';
+
+export default async function AlertsPage() {
+  const cookieStore = await cookies();
+  if (!cookieStore.has(SESSION_COOKIE)) {
+    redirect('/auth/login?next=/alerts');
+  }
+  try {
+    const cookieHeader = cookieStore.toString();
+    const res = await fetch(buildApiUrl('/v1/users/me'), {
+      headers: { Cookie: cookieHeader },
+      cache: 'no-store',
+    });
+    if (res.status === 401) {
+      redirect('/auth/login?next=/alerts&reason=expired');
+    }
+  } catch {}
+  return (
+    <AlertsPageContent />
+  );
+}
+
+function AlertsPageContent() {
   return (
     <div className="min-h-screen">
       <AppHeader />

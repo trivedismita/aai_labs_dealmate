@@ -103,6 +103,9 @@ export function UserMenu() {
     try {
       window.localStorage.removeItem('dealmate.profile.v1');
     } catch {}
+    try {
+      window.dispatchEvent(new CustomEvent('dealmate:auth-changed'));
+    } catch {}
     setOpen(false);
     router.push('/auth/signup');
     router.refresh();
@@ -120,6 +123,9 @@ export function UserMenu() {
     } catch {}
     try {
       window.localStorage.removeItem('dealmate.profile.v1');
+    } catch {}
+    try {
+      window.dispatchEvent(new CustomEvent('dealmate:auth-changed'));
     } catch {}
     setOpen(false);
     router.push('/auth/login');

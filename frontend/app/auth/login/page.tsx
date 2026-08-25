@@ -1,8 +1,8 @@
 'use client';
 
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
-import { FormEvent, useState } from 'react';
+import { useRouter, useSearchParams } from 'next/navigation';
+import { FormEvent, useState, useEffect, Suspense } from 'react';
 import { DealmateWordmark } from '../../../components/DealmateWordmark';
 import { buildApiUrl } from '../../../lib/api';
 import { getProfile, saveProfile } from '../../../lib/profile';
@@ -18,12 +18,45 @@ interface AuthApiResponse {
   };
 }
 
-export default function LoginPage() {
+function getSafeNextParam(next: string | null): string | null {
+  if (!next) return null;
+  // Prevent open redirect - only allow internal paths
+  if (!next.startsWith('/') || next.startsWith('//')) return null;
+  return next;
+}
+
+function LoginForm() {
   const router = useRouter();
+  const searchParams = useSearchParams();
+  const nextParam = getSafeNextParam(searchParams.get('next'));
+  const reason = searchParams.get('reason');
+  const isExpired = reason === 'expired';
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [info, setInfo] = useState('');
+  const [backendStatus, setBackendStatus] = useState<'checking' | 'ok' | 'down'>('checking');
+
+  useEffect(() => {
+    if (isExpired) {
+      setInfo('Your session expired. Please sign in again.');
+    }
+  }, [isExpired]);
+
+  useEffect(() => {
+    let cancelled = false;
+    async function checkHealth() {
+      try {
+        const res = await fetch(buildApiUrl('/health'), { cache: 'no-store' });
+        if (!cancelled) setBackendStatus(res.ok ? 'ok' : 'down');
+      } catch {
+        if (!cancelled) setBackendStatus('down');
+      }
+    }
+    void checkHealth();
+    return () => { cancelled = true; };
+  }, []);
 
   function getCsrfToken(): string | null {
     if (typeof document === 'undefined') return null;
@@ -70,22 +103,33 @@ export default function LoginPage() {
             email: data.user.email,
             displayName: data.user.display_name || data.user.email.split('@')[0],
           });
-          // The server knows whether onboarding is done; this browser's
-          // localStorage does not. Sending a returning user on a device they
-          // have not used before back through onboarding is the wrong default.
-          router.push(data.user.onboarding_completed ? '/feed' : '/onboarding');
+          try {
+            window.dispatchEvent(new CustomEvent('dealmate:auth-changed'));
+          } catch {}
+          // Honor ?next param if present, but only if onboarding is done. If not onboarded, onboarding takes precedence.
+          if (!data.user.onboarding_completed) {
+            router.push('/onboarding');
+          } else if (nextParam) {
+            router.push(nextParam);
+          } else {
+            router.push('/feed');
+          }
           return;
         }
         // ok but no user — fall through to error handled below
         setError(data.error?.message || 'Unable to log in.');
         return;
       }
-    } catch {
+    } catch (err) {
       // Unreachable backend is a failure to log in, not a licence to pretend.
-      // Authentication is the server's answer to give; a client that invents
-      // one when it cannot hear the server is stating something it does not
-      // know.
-      setError('Unable to reach the login service. Please try again.');
+      const apiUrl = buildApiUrl('/v1/auth/login');
+      const healthUrl = buildApiUrl('/health');
+      const details = err instanceof Error ? err.message : String(err);
+      if (details.includes('Failed to fetch') || details.includes('NetworkError') || details.includes('Load failed')) {
+        setError(`Unable to reach login service at ${apiUrl} (${details}). Is backend running? Check ${healthUrl} and ensure FRONTEND_ORIGIN=${typeof window !== 'undefined' ? window.location.origin : 'http://localhost:3000'} is allowed.`);
+      } else {
+        setError(`Login failed: ${details} (API: ${apiUrl})`);
+      }
     } finally {
       setIsSubmitting(false);
     }
@@ -102,6 +146,16 @@ export default function LoginPage() {
           <p className="mb-3 text-sm font-semibold uppercase tracking-[0.22em] text-fb">Welcome back</p>
           <h1 className="font-display text-[40px] font-bold tracking-tight text-ink">Log in</h1>
           <p className="mt-2 text-sm text-ink-secondary">Use the email and password from your Dealmate account.</p>
+          {info && (
+            <p className="mt-3 rounded-2xl bg-fb-light px-3 py-2 text-sm font-medium text-fb" role="status">
+              {info}
+            </p>
+          )}
+          {backendStatus === 'down' && (
+            <p className="mt-3 rounded-2xl bg-discount-bg px-3 py-2 text-sm font-medium text-discount" role="alert">
+              Backend unreachable at {buildApiUrl('/health')}. Run <code className="rounded bg-white/70 px-1">docker compose up</code> to start it.
+            </p>
+          )}
         </div>
         <form onSubmit={handleSubmit} className="mt-6 grid gap-4" aria-describedby={error ? 'login-error' : undefined}>
           <label className="grid gap-1.5 text-sm font-semibold text-ink">
@@ -145,5 +199,13 @@ export default function LoginPage() {
         </p>
       </section>
     </main>
+  );
+}
+
+export default function LoginPage() {
+  return (
+    <Suspense fallback={<div className="mx-auto flex min-h-screen w-full max-w-[560px] items-center px-4 py-10"><p className="text-sm text-ink-secondary">Loading…</p></div>}>
+      <LoginForm />
+    </Suspense>
   );
 }

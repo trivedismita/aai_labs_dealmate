@@ -7,7 +7,7 @@ import { fetchFeedFromApi, fetchSavedDeals, recordEvents, fetchSimilarUsers, fet
 import { timeGreeting, mapCanonicalToDealUI } from "../_lib/mappers";
 import { applyFilters, categoryOptions, DEFAULT_FILTERS } from "../_lib/filters";
 import { getSavedOverrides, setSavedOverride, makeEvent } from "../_lib/savedDeals";
-import { getDisplayName, saveProfile } from "../../../lib/profile";
+import { getDisplayName, getProfile, saveProfile } from "../../../lib/profile";
 import { fetchMe } from "../../../lib/api";
 import { DealsGrid } from "./DealsGrid";
 import { ForYouTabs } from "./ForYouTabs";
@@ -118,6 +118,32 @@ export function FeedClient({
     setCurrentNeedsOnboarding(needsOnboarding);
   }, [needsOnboarding]);
 
+  function hasSessionHint(): boolean {
+    if (typeof document === 'undefined') return false;
+    const hasCsrf = document.cookie.includes('dealmate_csrf=');
+    let hasLocalProfile = false;
+    try {
+      hasLocalProfile = !!window.localStorage.getItem('dealmate.profile.v1');
+    } catch {}
+    return hasCsrf || hasLocalProfile;
+  }
+
+  function handleSessionExpired() {
+    // Slickdeals.net behavior: expired session does NOT redirect, just becomes logged-out
+    // Clear local hints and notify header to switch to Login/Sign up
+    try {
+      window.localStorage.removeItem('dealmate.profile.v1');
+    } catch {}
+    try {
+      document.cookie = 'dealmate_session=; Max-Age=0; Path=/; SameSite=Lax';
+      document.cookie = 'dealmate_csrf=; Max-Age=0; Path=/; SameSite=Lax';
+    } catch {}
+    try {
+      window.dispatchEvent(new CustomEvent('dealmate:auth-changed'));
+    } catch {}
+    setUserName(getDisplayName());
+  }
+
   useEffect(() => {
     const handler = () => {
       void refetchFeed();
@@ -125,15 +151,34 @@ export function FeedClient({
     window.addEventListener("dealmate:taste-updated", handler);
     window.addEventListener("dealmate:taxonomy-updated", handler);
     window.addEventListener("dealmate:feed-updated", handler);
-    const onVisibility = () => {
-      if (document.visibilityState === "visible") void refetchFeed();
+    const onVisibility = async () => {
+      if (document.visibilityState === "visible") {
+        // If had previous session but now invalid, treat as logged-out, don't redirect
+        if (hasSessionHint()) {
+          const me = await fetchMe();
+          if (!me) {
+            handleSessionExpired();
+            return;
+          }
+        }
+        void refetchFeed();
+      }
     };
     document.addEventListener("visibilitychange", onVisibility);
+    // Periodic session check every 5 minutes (only if had session) - become logged-out, no redirect
+    const interval = setInterval(async () => {
+      if (!hasSessionHint()) return;
+      const me = await fetchMe();
+      if (!me) {
+        handleSessionExpired();
+      }
+    }, 5 * 60 * 1000);
     return () => {
       window.removeEventListener("dealmate:taste-updated", handler);
       window.removeEventListener("dealmate:taxonomy-updated", handler);
       window.removeEventListener("dealmate:feed-updated", handler);
       document.removeEventListener("visibilitychange", onVisibility);
+      clearInterval(interval);
     };
   }, [refetchFeed]);
 
@@ -144,13 +189,42 @@ export function FeedClient({
       const overrides = getSavedOverrides();
       return prev.map((d) => ({ ...d, isSaved: overrides[d.id] ?? d.isSaved }));
     });
+    // Auto-apply first selected category as filter after onboarding save (user request: show those deals first)
+    // This makes feed visibly filtered to user's taste immediately, like slickdeals personalized.
+    try {
+      const p = getProfile();
+      const firstCat = p?.categories?.[0];
+      if (firstCat && !category) {
+        // eslint-disable-next-line react-hooks/set-state-in-effect -- set initial filter from saved profile
+        setCategory(firstCat.toLowerCase());
+      }
+    } catch {}
     void refreshAlertsCount();
     void (async () => {
       const me = await fetchMe();
-      if (!me) return;
+      if (!me) {
+        // Public feed like slickdeals: stay on page, show login/signup if expired
+        if (hasSessionHint()) {
+          handleSessionExpired();
+        }
+        return;
+      }
       const name = me.user.display_name || me.user.email.split("@")[0];
       setUserName(name);
       saveProfile({ email: me.user.email, displayName: name });
+      // If backend taste_profile has categories and no filter set, apply first as filter for immediate relevance
+      try {
+        const cats = (me.taste_profile as { categories?: string[] })?.categories || [];
+        if (cats.length > 0 && !category) {
+          const p = getProfile();
+          if (!p?.categories?.length) {
+            // Keep local profile in sync with server
+            saveProfile({ ...p, categories: cats } as any);
+          }
+          // eslint-disable-next-line react-hooks/set-state-in-effect -- auto filter to first taste category
+          setCategory((prev) => prev || cats[0].toLowerCase());
+        }
+      } catch {}
     })();
     void refetchFeed();
   }, [refetchFeed]);

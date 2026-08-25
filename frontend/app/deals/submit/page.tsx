@@ -2,9 +2,9 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { AppHeader } from "../../../components/AppHeader";
-import { buildApiUrl } from "../../../lib/api";
+import { buildApiUrl, fetchMe, redirectToLogin } from "../../../lib/api";
 
 function getCsrfToken(): string {
   if (typeof document === "undefined") return "";
@@ -92,6 +92,14 @@ function fromWire(payload: {
 export default function DealsSubmitPage() {
   const router = useRouter();
   const [url, setUrl] = useState("https://www.amazon.com/dp/B0CXL4LG65-lgc4-65-oled");
+  useEffect(() => {
+    void (async () => {
+      const me = await fetchMe();
+      if (!me) {
+        redirectToLogin({ expired: true, next: '/deals/submit' });
+      }
+    })();
+  }, []);
   const [validateMsg, setValidateMsg] = useState<string | null>(null);
   const [dealId, setDealId] = useState<string | null>(null);
   const [pollUrl, setPollUrl] = useState<string | null>(null);
@@ -148,6 +156,10 @@ export default function DealsSubmitPage() {
         credentials: "include",
         body: JSON.stringify({ url }),
       });
+      if (res.status === 401) {
+        redirectToLogin({ expired: true, next: '/deals/submit' });
+        return;
+      }
       if (res.status === 409) {
         const body = await res.json();
         throw new Error(body.error?.message || "Duplicate deal");

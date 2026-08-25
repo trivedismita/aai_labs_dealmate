@@ -372,7 +372,7 @@ def put_taste(
         has_price = (
             payload.price_range.min is not None and payload.price_range.max is not None
         )
-        if len(payload.categories) >= 3 and has_price and len(payload.merchants) >= 1:
+        if len(payload.categories) >= 1 and has_price and len(payload.merchants) >= 1:
             user.onboarding_completed = True  # type: ignore
             user.onboarding_completed_at = utcnow()  # type: ignore
 

@@ -177,6 +177,19 @@ _TAXONOMY_DEFS: tuple[CategoryDefinition, ...] = (
             "notebook computer",
             "notebook pc",
             "macbook",
+            # Model families. Without these "ASUS Zenbook 14 OLED" matched only
+            # "oled" and classified as a television.
+            "zenbook",
+            "vivobook",
+            "ideapad",
+            "thinkbook",
+            "inspiron",
+            "latitude",
+            "pavilion",
+            "aspire",
+            "spectre",
+            "omen",
+            "legion",
             "chromebook",
             "ultrabook",
             "thinkpad",
@@ -184,23 +197,11 @@ _TAXONOMY_DEFS: tuple[CategoryDefinition, ...] = (
             "surface laptop",
             "gaming laptop",
             "business laptop",
-            # Computer networking accessories — should be under Tech/Electronics, not Grocery
-            "wifi adapter",
-            "wi-fi adapter",
-            "network adapter",
-            "wireless adapter",
-            "usb wifi",
-            "usb adapter",
-            "ac1300",
-            "ac1200",
-            "wifi dongle",
-            "network card",
-            "wireless card",
-            "router",
-            "modem",
-            "mesh wifi",
-            "wifi extender",
-            "network extender",
+            # Networking gear used to be listed here *and* under gaming.pc,
+            # which made every router an exact keyword tie between the two.
+            # The winner then came down to embedding noise, so adding an
+            # unrelated laptop keyword could silently flip it. It lives in
+            # electronics.accessory now, which is also just more accurate.
         ),
         "electronics",
     ),
@@ -279,6 +280,24 @@ _TAXONOMY_DEFS: tuple[CategoryDefinition, ...] = (
             "flash drive",
             "memory card",
             "sd card",
+            # Networking, moved off electronics.laptop/gaming.pc — see the note
+            # on electronics.laptop.
+            "wifi adapter",
+            "wi-fi adapter",
+            "network adapter",
+            "wireless adapter",
+            "usb wifi",
+            "usb adapter",
+            "ac1300",
+            "ac1200",
+            "wifi dongle",
+            "network card",
+            "wireless card",
+            "router",
+            "modem",
+            "mesh wifi",
+            "wifi extender",
+            "network extender",
         ),
         "electronics",
     ),
@@ -508,12 +527,6 @@ _TAXONOMY_DEFS: tuple[CategoryDefinition, ...] = (
             "mechanical keyboard",
             "gaming keyboard",
             "pc parts",
-            "wifi adapter",
-            "network adapter",
-            "wireless adapter",
-            "usb wifi",
-            "ac1300",
-            "router",
             "computer accessory",
         ),
         "gaming",
@@ -625,10 +638,16 @@ _TAXONOMY_DEFS: tuple[CategoryDefinition, ...] = (
             "granola",
             "oatmeal",
             "candy",
-            # Where "gummies" actually belongs — supplements say "gummy
-            # vitamins", candy just says gummies.
-            "gummies",
+            # Candy gummy forms only. "gummy" singular reaches "Gummy Bears"
+            # and "Gummy Clusters" but NOT "Gummies", because the plural rule
+            # appends s/es to the needle and "gummys" is not "gummies" — which
+            # leaves bare "gummies" free to mean the supplement. Beet Root and
+            # Biotin Gummies are supplements and were being pulled to grocery.
             "gummy",
+            "gummy bears",
+            "gummy clusters",
+            "gummy candy",
+            "sour gummies",
             "popcorn",
             "chips",
             "crackers",
@@ -756,9 +775,19 @@ _TAXONOMY_DEFS: tuple[CategoryDefinition, ...] = (
             "softgels",
             "capsule",
             "capsules",
-            # Not bare "gummies": Jolly Rancher Sour Gummies is candy.
+            "gummies",
             "gummy vitamins",
             "chewables",
+            # Actives that appear without the word "vitamin" anywhere in the
+            # title, e.g. "Beet Root Gummies", "VitaUp Biotin Gummies".
+            "biotin",
+            "beet root",
+            "ashwagandha",
+            "turmeric",
+            "elderberry",
+            "melatonin",
+            "glucosamine",
+            "electrolyte",
             "mcg",
             "mg",
         ),

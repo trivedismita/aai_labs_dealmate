@@ -179,7 +179,7 @@ def test_dosage_units_attached_to_their_number_still_match(title, expected):
     [
         ('Samsung 65" 4K QLED Smart TV', "electronics.tv"),
         ('Hisense 75" 8K Mini-LED TV', "electronics.tv"),
-        ("TP-Link AC1300 USB WiFi Adapter", "electronics.laptop"),
+        ("TP-Link AC1300 USB WiFi Adapter", "electronics.accessory"),
     ],
 )
 def test_detaching_dosage_units_does_not_split_real_keywords(title, expected):
@@ -303,3 +303,57 @@ def test_model_numbers_do_not_break_the_keyword_boundary(title, expected):
     filed as a television.
     """
     assert classify_category(title).slug == expected
+
+
+@pytest.mark.parametrize(
+    "title,expected",
+    [
+        # Supplements. These carry no "vitamin" anywhere in the title, which is
+        # why they needed their actives named.
+        ("Beet Root Gummies Supports Circulation", "health.supplement"),
+        ("VitaUp Biotin Gummies 60-Count", "health.supplement"),
+        ("Vitafusion Multivitamin Gummies 250ct", "health.supplement"),
+        # Candy.
+        ("Nerds Gummy Clusters 60-Count Treat Packs", "grocery.pantry"),
+        ("Haribo Goldbears Gummy Bears 5-lb", "grocery.pantry"),
+        ("6.5-Oz Jolly Rancher Sour Gummies Assorted Fruit Candy", "grocery.pantry"),
+    ],
+)
+def test_candy_gummies_and_supplement_gummies_are_separated(title, expected):
+    """The split rides on the plural rule.
+
+    "gummy" singular reaches "Gummy Bears" and "Gummy Clusters" but cannot
+    reach "Gummies" — the rule appends s/es to the needle and "gummys" is not
+    "gummies" — so bare "gummies" is left free to mean the supplement.
+    """
+    assert classify_category(title).slug == expected
+
+
+@pytest.mark.parametrize(
+    "title,expected",
+    [
+        ("ASUS Zenbook 14 OLED (Refurbished, Grade A)", "electronics.laptop"),
+        ('Lenovo IdeaPad Slim 3 15.6"', "electronics.laptop"),
+        ("LG C4 65 inch OLED TV", "electronics.tv"),
+    ],
+)
+def test_an_oled_laptop_is_not_a_television(title, expected):
+    """"ASUS Zenbook 14 OLED" matched only "oled" and classified as a TV, so
+    the laptop model families have to be named."""
+    assert classify_category(title).slug == expected
+
+
+def test_networking_gear_is_owned_by_exactly_one_category():
+    """Two categories claiming the same keyword makes an exact score tie, and
+    the winner then falls to the embedding — so an unrelated keyword added to
+    either side could silently flip every router in the feed.
+
+    Networking lives on electronics.accessory alone.
+    """
+    owners = {
+        definition.slug
+        for definition in _TAXONOMY_DEFS
+        for keyword in definition.keywords
+        if keyword in {"router", "wifi adapter", "usb wifi", "ac1300"}
+    }
+    assert owners == {"electronics.accessory"}, f"also claimed by {owners}"

@@ -90,16 +90,34 @@ MERCHANT_MAP = {
     "woot": {"id": "woot", "name": "Woot", "domain": "woot.com", "trust_tier": "known"},
 }
 
+# Per-item category hint → taxonomy slug. Shares its vocabulary with the
+# feed-level `category_hints` in sources/*.yaml so both speak one language.
+#
+# Three of the previous entries named slugs the taxonomy never seeded —
+# `electronics.gaming`, `electronics.pc-parts` and `fashion` — so a hint that
+# did match sent the deal into ingestion's unmapped-category branch and got it
+# dropped. `electronics.tv` is kept only as an identity mapping for feeds that
+# emit a real leaf slug verbatim.
 CATEGORY_MAP = {
     "electronics": "electronics",
     "electronics.tv": "electronics.tv",
-    "gaming": "electronics.gaming",
-    "games": "electronics.gaming",
-    "pc-parts": "electronics.pc-parts",
+    "gaming": "gaming",
+    "games": "gaming.games",
+    "pc-parts": "gaming.pc",
     "home": "home",
     "grocery": "grocery",
-    "fashion": "fashion",
-    "toys": "toys",
+    "fashion": "apparel",
+    "apparel": "apparel",
+    "toys": "toys.general",
+    "books": "books.general",
+    "beauty": "beauty",
+    "health": "health",
+    "pets": "pets",
+    "auto": "auto",
+    "travel": "travel",
+    "tools": "tools",
+    "outdoors": "outdoors",
+    "baby": "baby",
 }
 
 PRICE_RE = re.compile(r"\$([\d,]+\.?\d*)")
@@ -209,25 +227,43 @@ def _merchant_from_envelope(env: dict[str, Any]) -> dict[str, Any]:
     return {"id": src, "name": src, "domain": "unknown", "trust_tier": "unverified"}
 
 
-def _category_from_envelope(env: dict[str, Any], hints: list[str]) -> str:
+def _category_from_envelope(
+    env: dict[str, Any], hints: list[str], category_prior: str | None = None
+) -> str:
     """
     Enhanced category inference using LLM-aware classifier.
 
     Falls back to original simple heuristics if new classifier unavailable,
     ensuring ingestion still populates correct category based on product name.
+
+    `category_prior` is the feed's own declared category (see
+    `sources_config.category_prior_for`). It is used only when the title itself
+    yields nothing confident — which is the common case on a games-only feed,
+    where titles are proper nouns like "SCP The Beginning" with no product word
+    for the keyword matcher to catch.
     """
     try:
-        from features.deals.backend.category_classifier import classify_category
+        from features.deals.backend.category_classifier import (
+            LOW_CONFIDENCE,
+            UNCATEGORIZED_SLUG,
+            classify_category,
+        )
 
         title = env.get("title") or ""
         summary = env.get("summary_html") or env.get("content_html") or ""
         res = classify_category(title, summary, None, None, None, use_llm=False)
-        # Respect hints: if hint maps to valid category and classifier is low-confidence fallback, prefer hint
-        if res.confidence < 0.55:
-            for h in hints:
-                if h in CATEGORY_MAP:
-                    return CATEGORY_MAP[h]
-        return res.slug
+        if res.confidence >= LOW_CONFIDENCE:
+            return res.slug
+
+        # Low confidence: prefer what the feed told us over what the title
+        # failed to tell us. Per-item hints are checked first on the chance a
+        # feed ever emits a real one, then the feed-level prior.
+        for h in hints:
+            if h in CATEGORY_MAP:
+                return CATEGORY_MAP[h]
+        if category_prior:
+            return category_prior
+        return res.slug or UNCATEGORIZED_SLUG
     except Exception:
         # Fallback to original heuristic
         pass
@@ -239,7 +275,7 @@ def _category_from_envelope(env: dict[str, Any], hints: list[str]) -> str:
         or "xbox" in title
         or "steam" in title.lower()
     ):
-        return "electronics.gaming"
+        return "gaming.console"
     if "tv" in title or "oled" in title:
         return "electronics.tv"
     if (
@@ -249,12 +285,12 @@ def _category_from_envelope(env: dict[str, Any], hints: list[str]) -> str:
         or "ryzen" in title
         or "gpu" in title
     ):
-        return "electronics.pc-parts"
-    # use hint
+        return "gaming.pc"
+    # use hint, then the feed's own prior
     for h in hints:
         if h in CATEGORY_MAP:
             return CATEGORY_MAP[h]
-    return "electronics"
+    return category_prior or "uncategorized"
 
 
 def _normalize_image_url(raw: str | None) -> str | None:
@@ -309,6 +345,7 @@ def normalize_envelope(
     env: dict[str, Any],
     *,
     category_hints: list[str] | None = None,
+    category_prior: str | None = None,
 ) -> dict[str, Any]:
     """Map raw 12-field envelope → CanonicalDeal dict (JSON-serializable)."""
     category_hints = category_hints or []
@@ -399,8 +436,17 @@ def normalize_envelope(
         coupon_code = m.group(1)
 
     # category
-    category = _category_from_envelope(env, category_hints)
-    category_conf = 0.8 if category != "electronics" else 0.5
+    category = _category_from_envelope(env, category_hints, category_prior)
+    # The old guard compared against bare "electronics", which the classifier
+    # never returns — it emits dotted leaves — so a no-signal result was stamped
+    # 0.8. Low confidence now means exactly what it says: we did not identify
+    # this, or we are going on the feed's prior rather than the product.
+    if category == "uncategorized":
+        category_conf = 0.0
+    elif category_prior and category == category_prior:
+        category_conf = 0.5
+    else:
+        category_conf = 0.8
 
     # attributes – enhanced extraction to populate correct attributes
     try:

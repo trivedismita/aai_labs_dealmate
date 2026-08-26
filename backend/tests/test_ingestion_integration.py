@@ -215,8 +215,10 @@ def test_ingested_deal_persists_normalized_card_metadata(db, monkeypatch):
 
     real_normalize = ingestion.normalize_envelope
 
-    def normalize_with_brand(env):
-        canon = real_normalize(env)
+    def normalize_with_brand(env, **kwargs):
+        # Forwards **kwargs so the stub keeps working as the real signature
+        # grows — it now takes `category_hints` and `category_prior`.
+        canon = real_normalize(env, **kwargs)
         canon["brand"] = "lg"
         return canon
 

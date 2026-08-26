@@ -30,9 +30,21 @@ from typing import Iterable
 try:
     from features.deals.backend.taxonomy import CATEGORIES as _TAX_CATEGORIES
     from features.deals.backend.taxonomy import BRANDS as _TAX_BRANDS
+    from features.deals.backend.taxonomy import UNCATEGORIZED_SLUG
 except Exception:
     _TAX_CATEGORIES = []
     _TAX_BRANDS = []
+    UNCATEGORIZED_SLUG = "uncategorized"
+
+#: Below this, a result carries no usable claim and a caller's own prior (e.g.
+#: the per-feed category hint) should win. Both the embedding path and the
+#: no-signal path stay under it by construction.
+LOW_CONFIDENCE = 0.55
+
+#: Cosine floor for accepting an embedding-only match. `_embed` hashes tokens
+#: into 384 signed buckets, so unrelated text collides by chance; 0.15 sat
+#: inside that noise floor.
+EMBEDDING_MIN_SIMILARITY = 0.40
 
 # Reuse embedding tokenizer from profile embedding (same logic)
 _TOKEN_RE = re.compile(r"[a-z0-9]+")
@@ -150,6 +162,8 @@ _TAXONOMY_DEFS: tuple[CategoryDefinition, ...] = (
             "lg oled",
             "samsung tv",
             "tcl tv",
+            "projector",
+            "home theater",
         ),
         "electronics",
     ),
@@ -238,7 +252,35 @@ _TAXONOMY_DEFS: tuple[CategoryDefinition, ...] = (
         "electronics",
     ),
     CategoryDefinition(
-        "custom.tablet",
+        "electronics.accessory",
+        "Accessory",
+        (
+            "printer",
+            "label maker",
+            "label printer",
+            "stylus",
+            "dash cam",
+            "dashcam",
+            "webcam",
+            "monitor",
+            "charger",
+            "power bank",
+            "usb cable",
+            "hdmi cable",
+            "battery",
+            "batteries",
+            "surge protector",
+            "docking station",
+            "hard drive",
+            "ssd",
+            "flash drive",
+            "memory card",
+            "sd card",
+        ),
+        "electronics",
+    ),
+    CategoryDefinition(
+        "electronics.tablet",
         "Tablet",
         (
             "tablet",
@@ -248,7 +290,7 @@ _TAXONOMY_DEFS: tuple[CategoryDefinition, ...] = (
             "fire tablet",
             "tablet computer",
         ),
-        "custom",
+        "electronics",
     ),
     # Home
     CategoryDefinition(
@@ -316,6 +358,35 @@ _TAXONOMY_DEFS: tuple[CategoryDefinition, ...] = (
             "microwave",
             "robot vacuum",
             "dyson vacuum",
+            "steam cleaner",
+            "steamer",
+            "vacuum cleaner",
+            "space heater",
+            "iron",
+        ),
+        "home",
+    ),
+    CategoryDefinition(
+        "home.cleaning",
+        "Cleaning",
+        (
+            "dish soap",
+            "detergent",
+            "laundry detergent",
+            "fabric softener",
+            "bleach",
+            "disinfecting wipes",
+            "disinfectant",
+            "cleaning spray",
+            "all purpose cleaner",
+            "paper towel",
+            "paper towels",
+            "toilet paper",
+            "trash bag",
+            "trash bags",
+            "sponge",
+            "mop",
+            "broom",
         ),
         "home",
     ),
@@ -493,6 +564,25 @@ _TAXONOMY_DEFS: tuple[CategoryDefinition, ...] = (
             "espresso",
             "coffee beans",
             "matcha",
+            "vinegar",
+            "cider",
+            "juice",
+            "sauce",
+            "cereal",
+            "pasta",
+            "rice",
+            "flour",
+            "sugar",
+            "spice",
+            "seasoning",
+            "soda",
+            "sparkling water",
+            "granola",
+            "oatmeal",
+            "candy",
+            "popcorn",
+            "chips",
+            "crackers",
         ),
         "grocery",
     ),
@@ -531,6 +621,25 @@ _TAXONOMY_DEFS: tuple[CategoryDefinition, ...] = (
             "power tools",
             "tool set",
             "driver",
+            # Compound forms that used to be caught only because matching was
+            # unanchored — "driver" reached inside "screwdriver". Now that
+            # matching is whole-word these have to be named.
+            "screwdriver",
+            "nut driver",
+            "bit set",
+            "socket",
+            "socket set",
+            "wrench",
+            "ratchet",
+            "pliers",
+            # Not bare "hammer": Arm & Hammer is a laundry and baking-soda
+            # brand and shows up constantly in deal feeds.
+            "claw hammer",
+            "sledgehammer",
+            "duct tape",
+            "tape measure",
+            "hose",
+            "hose reel",
         ),
         "tools",
     ),
@@ -609,9 +718,9 @@ _TAXONOMY_DEFS: tuple[CategoryDefinition, ...] = (
         ),
         "pets",
     ),
-    # Books, toys, custom
+    # Books, toys
     CategoryDefinition(
-        "custom.books",
+        "books.general",
         "Books",
         (
             "book",
@@ -623,10 +732,10 @@ _TAXONOMY_DEFS: tuple[CategoryDefinition, ...] = (
             "textbook",
             "cookbook",
         ),
-        "custom",
+        "books",
     ),
     CategoryDefinition(
-        "custom.toys",
+        "toys.general",
         "Toys",
         (
             "toy",
@@ -638,7 +747,7 @@ _TAXONOMY_DEFS: tuple[CategoryDefinition, ...] = (
             "puzzle",
             "board game",
         ),
-        "custom",
+        "toys",
     ),
 )
 
@@ -692,6 +801,48 @@ _ATTRIBUTE_CATEGORY_MAP: dict[str, str] = {
     "organic": "grocery.pantry",
 }
 
+#: Typographic characters RSS feeds emit that ASCII keyword lists do not have.
+#: hip2save and Slickdeals both publish curly apostrophes, so "Men’s Hawaiian
+#: Shirts" never matched the "men's" keyword and fell through to the default.
+_PUNCTUATION_FOLD = str.maketrans(
+    {
+        "‘": "'",  # ‘
+        "’": "'",  # ’
+        "‚": "'",
+        "“": '"',  # “
+        "”": '"',  # ”
+        "–": "-",  # en dash
+        "—": "-",  # em dash
+        "−": "-",  # minus
+        " ": " ",  # nbsp
+    }
+)
+
+
+def _fold(text: str) -> str:
+    """Lowercase and fold typographic punctuation to its ASCII equivalent."""
+    return (text or "").translate(_PUNCTUATION_FOLD).lower()
+
+
+def _mentions(needle: str, text: str) -> bool:
+    """Whole-word containment.
+
+    `needle in text` is wrong for brand names and short keywords alike: "lg"
+    hits Colgate, Folgers and Elgin; "hp" hits toothpaste; "apple" hits
+    pineapple and applesauce. Each of those routed a grocery or beauty deal
+    into electronics. Multi-word needles are matched as a phrase, with the
+    boundary applied at each end.
+
+    A trailing plural is allowed so "book" still matches "books" — the closing
+    boundary keeps that from re-opening the substring hole, since "pan" gains
+    "pans" but still cannot reach "pants".
+    """
+    if not needle or not text:
+        return False
+    pattern = rf"(?<![a-z0-9]){re.escape(needle)}(?:e?s)?(?![a-z0-9])"
+    return re.search(pattern, text) is not None
+
+
 # Precompute embeddings for each category definition for similarity scoring
 _CATEGORY_EMBEDDINGS: dict[str, list[float]] = {}
 for cd in _TAXONOMY_DEFS:
@@ -728,16 +879,22 @@ class CategoryClassifier:
         Priority:
         1. LLM (if enabled and available)
         2. Declared category from page metadata (if matches taxonomy)
-        3. Brand → category map
-        4. Attribute → category map
-        5. Keyword overlap scoring
+        3. Keyword overlap scoring
+        4. Brand → category map
+        5. Attribute → category map
         6. Embedding similarity
-        7. Fallback to custom.* based on title noun
+        7. Fallback from title noun
+        8. `uncategorized`
+
+        Keyword scoring outranks the brand and attribute maps. Those two ran
+        first historically and it cost accuracy in both directions: a brand map
+        entry that is also an ordinary word ("apple") hijacked food deals, and
+        the attribute map sent anything tagged `wireless` or `4k` to a TV
+        regardless of what the title said it was.
         """
         title = (product_name or "").strip()
         desc = (description or "").strip() if description else ""
-        full_text = f"{title} {desc}".lower()
-        full_text_spaced = f" {full_text} "
+        full_text = _fold(f"{title} {desc}")
 
         # 1. LLM path (optional)
         if self.use_llm:
@@ -760,7 +917,7 @@ class CategoryClassifier:
             # Try keyword mapping inside declared category string
             for cd in _TAXONOMY_DEFS:
                 for kw in cd.keywords:
-                    if kw.lower() in decl.lower():
+                    if _mentions(kw.lower(), decl.lower()):
                         return ClassificationResult(
                             slug=cd.slug,
                             confidence=0.85,
@@ -770,72 +927,13 @@ class CategoryClassifier:
                         )
 
         # 3. Brand → category
-        if brand:
-            b_lower = brand.lower()
-            if b_lower in _BRAND_CATEGORY_MAP:
-                slug = _BRAND_CATEGORY_MAP[b_lower]
-                # Only use if title doesn't contain stronger category signals
-                # But brand is strong signal
-                return ClassificationResult(
-                    slug=slug,
-                    confidence=0.78,
-                    reasoning=f"Brand '{brand}' maps to category {slug}",
-                    source="brand",
-                )
-            # Check brand substring in title
-            for b_pattern, cat_slug in _BRAND_CATEGORY_MAP.items():
-                if b_pattern.lower() in full_text:
-                    return ClassificationResult(
-                        slug=cat_slug,
-                        confidence=0.72,
-                        reasoning=f"Brand pattern '{b_pattern}' found in title → {cat_slug}",
-                        matched_keywords=(b_pattern,),
-                        source="brand",
-                    )
-
-        # 4. Attribute → category
-        if attributes:
-            for attr in attributes:
-                a_lower = (attr or "").lower().strip()
-                if a_lower in _ATTRIBUTE_CATEGORY_MAP:
-                    return ClassificationResult(
-                        slug=_ATTRIBUTE_CATEGORY_MAP[a_lower],
-                        confidence=0.8,
-                        reasoning=f"Attribute '{attr}' maps to {_ATTRIBUTE_CATEGORY_MAP[a_lower]}",
-                        matched_keywords=(attr,),
-                        source="attribute",
-                    )
-
-        # 5. Keyword overlap scoring + embedding similarity
+        # 3. Keyword overlap scoring + embedding similarity
         scores: dict[str, dict] = {}
-        tokens = set(_tokenize(full_text))
-        title_tokens = set(_tokenize(title))
         # Precompute title embedding
         title_emb = _embed(title + " " + desc[:200] if desc else title)
 
         for cd in _TAXONOMY_DEFS:
-            kw_matches = []
-            for kw in cd.keywords:
-                # Multi-word keywords need spaced search
-                if " " in kw:
-                    if f" {kw.lower()} " in full_text_spaced or kw.lower() in full_text:
-                        kw_matches.append(kw)
-                else:
-                    # Single word – use token set or spaced search for e.g., " tv "
-                    if (
-                        f" {kw.lower()} " in full_text_spaced
-                        or kw.lower() in tokens
-                        or kw.lower() in full_text
-                    ):
-                        # Avoid false positives for short keywords like "tv" inside "tvstand" – but spaced search helps
-                        if len(kw) <= 3:
-                            if (
-                                f" {kw.lower()} " in full_text_spaced
-                                or kw.lower() in title_tokens
-                            ):
-                                kw_matches.append(kw)
-                        else:
-                            kw_matches.append(kw)
+            kw_matches = [kw for kw in cd.keywords if _mentions(kw.lower(), full_text)]
 
             # Score: keyword count weighted, plus embedding similarity
             kw_score = 0.0
@@ -843,7 +941,7 @@ class CategoryClassifier:
                 # Longer keywords higher weight
                 kw_score += 1.0 + (len(kw) * 0.1)
                 # Boost if keyword appears in product name (not just description)
-                if kw.lower() in title.lower():
+                if _mentions(kw.lower(), title.lower()):
                     kw_score += 0.5
 
             emb_sim = _cosine(title_emb, _CATEGORY_EMBEDDINGS[cd.slug])
@@ -859,8 +957,20 @@ class CategoryClassifier:
                 "definition": cd,
             }
 
-        # Find best
-        best_slug = max(scores, key=lambda k: scores[k]["combined"])
+        # Find best. Rank on keyword score first and use the embedding only to
+        # break ties among categories that actually matched something —
+        # selecting on `combined` let a zero-keyword category outrank a real
+        # keyword hit, fail the `kw_score > 0` gate below, and drop the whole
+        # classification through to the no-signal path.
+        #
+        # The final `k` in the sort key is what stops ordering from being
+        # load-bearing: `max()` and a stable `sorted()` both return the first
+        # element on a tie, and the first element of `scores` is whatever
+        # `_TAXONOMY_DEFS` happens to list first. That was `electronics.tv`, so
+        # every all-zero tie resolved to a TV.
+        best_slug = max(
+            scores, key=lambda k: (scores[k]["kw_score"], scores[k]["emb_sim"], k)
+        )
         best = scores[best_slug]
 
         if best["kw_score"] > 0:
@@ -879,36 +989,91 @@ class CategoryClassifier:
                 source="heuristic",
             )
 
-        # 6. If no keyword matches, try embedding similarity alone (threshold)
-        # Sort by embedding similarity
-        sorted_by_emb = sorted(
-            _TAXONOMY_DEFS, key=lambda cd: scores[cd.slug]["emb_sim"], reverse=True
+        # 4. Brand → category, consulted only now that the title's own product
+        # nouns have been given first refusal.
+        #
+        # Brand is a weaker signal than an explicit noun, and several brand
+        # names are also common words: whole-word matching stops "lg" hitting
+        # Colgate, but it cannot help with "Bragg Organic Apple Cider Vinegar",
+        # where Apple really is a standalone token. Letting "vinegar" win over
+        # "apple" is what makes that deal grocery instead of a phone.
+        if brand:
+            b_lower = brand.lower()
+            if b_lower in _BRAND_CATEGORY_MAP:
+                slug = _BRAND_CATEGORY_MAP[b_lower]
+                return ClassificationResult(
+                    slug=slug,
+                    confidence=0.78,
+                    reasoning=f"Brand '{brand}' maps to category {slug}",
+                    source="brand",
+                )
+            # Scanned longest-key-first so "instant pot" wins over a bare token
+            # that happens to also appear.
+            for b_pattern in sorted(_BRAND_CATEGORY_MAP, key=len, reverse=True):
+                if _mentions(b_pattern.lower(), full_text):
+                    cat_slug = _BRAND_CATEGORY_MAP[b_pattern]
+                    return ClassificationResult(
+                        slug=cat_slug,
+                        confidence=0.72,
+                        reasoning=f"Brand pattern '{b_pattern}' found in title → {cat_slug}",
+                        matched_keywords=(b_pattern,),
+                        source="brand",
+                    )
+
+        # 5. Attribute → category
+        if attributes:
+            for attr in attributes:
+                a_lower = (attr or "").lower().strip()
+                if a_lower in _ATTRIBUTE_CATEGORY_MAP:
+                    return ClassificationResult(
+                        slug=_ATTRIBUTE_CATEGORY_MAP[a_lower],
+                        confidence=0.8,
+                        reasoning=f"Attribute '{attr}' maps to {_ATTRIBUTE_CATEGORY_MAP[a_lower]}",
+                        matched_keywords=(attr,),
+                        source="attribute",
+                    )
+
+        # 6. If no keyword matches, try embedding similarity alone.
+        #
+        # `_embed` is a hashed lexical embedder with random signs, so two
+        # unrelated strings collide in a handful of the 384 dimensions purely
+        # by chance. At the old 0.15 threshold that noise cleared the bar
+        # routinely and was reported as a finding: "Comatose" scored auto.parts
+        # and "Find My Frogs Bundle" scored baby.gear. This is a weak signal and
+        # it is thresholded and scored as one.
+        top_emb = max(
+            _TAXONOMY_DEFS, key=lambda cd: (scores[cd.slug]["emb_sim"], cd.slug)
         )
-        top_emb = sorted_by_emb[0]
-        if scores[top_emb.slug]["emb_sim"] > 0.15:
+        top_sim = scores[top_emb.slug]["emb_sim"]
+        if top_sim > EMBEDDING_MIN_SIMILARITY:
             return ClassificationResult(
                 slug=top_emb.slug,
-                confidence=0.55 + scores[top_emb.slug]["emb_sim"] * 0.2,
-                reasoning=f"No keywords, but embedding similarity {scores[top_emb.slug]['emb_sim']:.2f} to {top_emb.slug} ({top_emb.label})",
+                # Deliberately below LOW_CONFIDENCE so a caller holding a better
+                # prior (the per-feed hint) can still override. The old formula
+                # started at 0.55 and could only ever exceed it.
+                confidence=min(0.5, 0.3 + top_sim * 0.4),
+                reasoning=f"No keywords, but embedding similarity {top_sim:.2f} to {top_emb.slug} ({top_emb.label})",
                 source="embedding",
             )
 
-        # 7. Fallback: custom category based on title last noun (allowlist)
+        # 7. Fallback: category from title last noun (allowlist)
         fallback = _fallback_custom_from_title(title)
         if fallback:
             return ClassificationResult(
                 slug=fallback,
                 confidence=0.45,
-                reasoning=f"Fallback custom category from title '{title}' → {fallback}",
+                reasoning=f"Fallback category from title '{title}' → {fallback}",
                 source="fallback",
             )
 
-        # Ultimate fallback
+        # 8. Nothing matched. Say so, rather than picking a real category —
+        # naming one here is what made `electronics.tv` the silent home for
+        # every duct tape, dish soap and untitled game bundle in the feed.
         return ClassificationResult(
-            slug="electronics.tv",
-            confidence=0.3,
-            reasoning="No signals matched, default to electronics.tv",
-            source="fallback",
+            slug=UNCATEGORIZED_SLUG,
+            confidence=0.0,
+            reasoning="No signals matched",
+            source="none",
         )
 
     def _try_llm_classify(
@@ -1153,6 +1318,56 @@ def _fallback_custom_from_title(title: str) -> str | None:
             "kibble",
         }
     )
+    # Every allowed noun resolves to a seeded leaf. The old code returned
+    # `custom.<noun>` for these, and `custom` is not a taxonomy parent — so
+    # ingestion's FK guard discarded the deal outright rather than filing it.
+    _NOUN_TO_SLUG = {
+        "book": "books.general",
+        "books": "books.general",
+        "toy": "toys.general",
+        "toys": "toys.general",
+        "shoe": "apparel.shoes",
+        "shoes": "apparel.shoes",
+        "legging": "apparel.womens",
+        "leggings": "apparel.womens",
+        "pants": "apparel.mens",
+        "jacket": "apparel.mens",
+        "hoodie": "apparel.mens",
+        "jeans": "apparel.mens",
+        "glasses": "apparel.mens",
+        "watch": "electronics.wearable",
+        # "bag" is deliberately absent: a grocery bag, a tote and a suitcase
+        # are three categories, and the last noun of a title cannot tell them
+        # apart. It sent "Bulgur Wheat 5 lb Bag" to luggage.
+        "luggage": "travel.luggage",
+        "tent": "outdoors.camping",
+        "chair": "home.furniture",
+        "table": "home.furniture",
+        "sofa": "home.furniture",
+        "mattress": "home.furniture",
+        "pillow": "home.furniture",
+        "blanket": "home.furniture",
+        "coffee": "grocery.pantry",
+        "tea": "grocery.pantry",
+        "chocolate": "grocery.pantry",
+        "honey": "grocery.pantry",
+        "oil": "grocery.pantry",
+        "powder": "health.supplement",
+        "protein": "health.supplement",
+        "vitamin": "health.supplement",
+        "multivitamin": "health.supplement",
+        "supplement": "health.supplement",
+        "probiotic": "health.supplement",
+        "collagen": "health.supplement",
+        "shampoo": "beauty.skincare",
+        "soap": "beauty.skincare",
+        "lotion": "beauty.skincare",
+        "cream": "beauty.skincare",
+        "serum": "beauty.skincare",
+        "food": "pets.pet-food",
+        "treats": "pets.pet-food",
+        "kibble": "pets.pet-food",
+    }
     words = re.findall(r"[a-zA-Z]{3,}", title)
     if not words:
         return None
@@ -1161,13 +1376,11 @@ def _fallback_custom_from_title(title: str) -> str | None:
     if not filtered:
         return None
     last = filtered[-1]
-    if last not in _ALLOWED_FALLBACK_NOUNS:
-        if len(filtered) >= 2 and filtered[-1] in _ALLOWED_FALLBACK_NOUNS:
-            return f"custom.{last}"
-        if any(w in filtered for w in ("multivitamin", "vitamin", "supplement")):
-            return "health.supplement"
-        return None
-    return f"custom.{last}" if "." not in last else last
+    if last in _NOUN_TO_SLUG:
+        return _NOUN_TO_SLUG[last]
+    if any(w in filtered for w in ("multivitamin", "vitamin", "supplement")):
+        return "health.supplement"
+    return None
 
 
 # Convenience singleton
@@ -1207,7 +1420,7 @@ def enhanced_attribute_extraction(
             if cleaned not in found:
                 found.append(cleaned)
 
-    text = f"{title} {description or ''}".lower()
+    text = _fold(f"{title} {description or ''}")
 
     # Discoverable base
     _BASE_PHRASES = (
@@ -1362,22 +1575,26 @@ def enhanced_attribute_extraction(
 def enhanced_brand_extraction(
     title: str, description: str | None = None, brand_from_meta: str | None = None
 ) -> str | None:
-    """Extract brand from title if not in metadata, using known brand list."""
+    """Extract brand from title if not in metadata, using known brand list.
+
+    Matching is whole-word. Substring matching here was the source of the worst
+    misroutes in the pipeline, because a wrong brand becomes a wrong category
+    one step later via `_BRAND_CATEGORY_MAP`: "Colgate" and "Folgers" both
+    contain "lg" and so were read as LG, then filed as `electronics.tv`.
+    """
     if brand_from_meta:
         return brand_from_meta
 
-    text = f"{title} {description or ''}".lower()
-    # Check known brands list
-    for b in _TAX_BRANDS:
-        # Brand label and slug
-        label = b.label.lower()
-        slug = b.slug.lower()
-        if label in text or slug in text:
+    text = _fold(f"{title} {description or ''}")
+    # Check known brands list, longest label first so "Instant Pot" is not
+    # pre-empted by a shorter brand that also appears.
+    for b in sorted(_TAX_BRANDS, key=lambda s: len(s.label), reverse=True):
+        if _mentions(b.label.lower(), text) or _mentions(b.slug.lower(), text):
             return b.label  # Return display label
 
     # Check expanded brand map keys
-    for brand_key in _BRAND_CATEGORY_MAP.keys():
-        if brand_key.lower() in text:
+    for brand_key in sorted(_BRAND_CATEGORY_MAP, key=len, reverse=True):
+        if _mentions(brand_key.lower(), text):
             return brand_key.title()
 
     # Try first word capitalization heuristic for unknown brand – first token if capitalized in original title?

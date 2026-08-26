@@ -66,7 +66,7 @@ from features.deals.backend.service import (
     is_allowed_external_url,
     is_private_host,
 )
-from features.deals.backend.taxonomy import CATEGORY_SLUGS
+from features.deals.backend.taxonomy import CATEGORY_SLUGS, UNCATEGORIZED_SLUG
 from features.deals.backend.taxonomy import MERCHANTS as MERCHANT_SEED
 from features.deals.backend.taxonomy_registry import sync_taxonomy
 from features.feed.backend.models import UserDealState
@@ -312,7 +312,10 @@ def _create_draft(
         submitted_by_user_id=user.id if user else None,
         merchant_id=merchant_id,
         title=_title_from(product_key),
-        category_slug="electronics.tv",
+        # A draft has not been extracted yet, so nothing is known about what it
+        # is. Seeding a real category here meant every deal that failed or
+        # never finished extraction stayed a TV.
+        category_slug=UNCATEGORIZED_SLUG,
         price_current=Decimal("0.00"),
         price_currency="USD",
         availability="unknown",
@@ -627,7 +630,7 @@ def _apply_extraction(db: Session, deal: Deal) -> None:
 
         # sync to ensure custom category exists
         resolved_cat, resolved_attrs = _sync_tax(db, guessed, inferred_attrs)
-        deal.category_slug = resolved_cat or guessed or "electronics.tv"
+        deal.category_slug = resolved_cat or guessed or UNCATEGORIZED_SLUG
         deal.attributes = resolved_attrs or inferred_attrs or []
         if inferred_brand:
             try:
@@ -661,7 +664,8 @@ def _apply_extraction(db: Session, deal: Deal) -> None:
         else:
             deal.brand_slug = None
     except Exception:
-        deal.category_slug = "electronics.tv"
+        # Extraction failed outright. That is not evidence the deal is a TV.
+        deal.category_slug = UNCATEGORIZED_SLUG
         deal.brand_slug = None
         deal.attributes = []
     deal.availability = "unknown"

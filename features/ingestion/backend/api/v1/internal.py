@@ -36,6 +36,7 @@ from features.deals.backend.taxonomy import MERCHANT_IDS as TAXONOMY_MERCHANT_ID
 from features.deals.backend.models import Deal
 from features.profile.backend.embedding import embed_deal
 from features.ingestion.backend.models import RssFeed, RssSeenGuid
+from features.ingestion.backend.sources_config import category_prior_for
 from features.ingestion.backend.normalize import (
     _merchant_from_envelope,
     _strip_utm,
@@ -309,6 +310,12 @@ def _ingest_feed_body(
 
     # 4. Deduplicate + enqueue
     result = RssPollResult(polled=True, items_seen=len(envs))
+
+    # The feed's declared category, resolved once per poll rather than per item.
+    # Used only where the title itself was inconclusive — see
+    # `normalize._category_from_envelope`.
+    feed_category_prior = category_prior_for(feed_id)
+
     existing_guids = set(
         r[0]
         for r in db.execute(
@@ -393,7 +400,11 @@ def _ingest_feed_body(
             pass
 
         try:
-            canon = normalize_envelope(env)
+            canon = normalize_envelope(
+                env,
+                category_hints=env.get("categories") or [],
+                category_prior=feed_category_prior,
+            )
 
             # product_key is required NOT NULL (FK dedupe layer 3)
             canonical_url = canon["canonical_url"]

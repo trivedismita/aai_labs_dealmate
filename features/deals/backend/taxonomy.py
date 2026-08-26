@@ -74,6 +74,12 @@ _TOP_LEVEL = [
     ("pets", "Pets"),  # Slickdeals: Pets — pet food lives under here
     ("health", "Health"),  # supplemental, distinct from beauty for supplements
     ("books", "Books & Magazines"),
+    ("toys", "Toys"),
+    # Terminal, and deliberately last. "We could not tell" is a real answer and
+    # needs somewhere to live: without it the classifier's no-signal path has to
+    # name some real category, and whichever one it names silently absorbs every
+    # unclassifiable deal. That was `electronics.tv`.
+    ("uncategorized", "Uncategorized"),
 ]
 
 _LEAVES = [
@@ -99,7 +105,21 @@ _LEAVES = [
     ("tools.power", "Power tools"),
     ("auto.parts", "Auto parts"),
     ("travel.luggage", "Luggage"),
+    # Leaves the classifier already emits but the seed never had. Until these
+    # existed, ingestion's FK guard dropped `books`/`toys`/`tablet` deals
+    # outright and flattened supplements and pet food to their parents.
+    ("electronics.tablet", "Tablet"),
+    ("electronics.accessory", "Accessory"),
+    ("home.cleaning", "Cleaning"),
+    ("health.supplement", "Supplement"),
+    ("pets.pet-food", "Pet Food"),
+    ("books.general", "Books"),
+    ("toys.general", "Toys"),
 ]
+
+#: Assigned when no signal supports any real category. Terminal, so it is a
+#: valid `deals.category_slug`, but it is not a claim about the product.
+UNCATEGORIZED_SLUG = "uncategorized"
 
 CATEGORIES: list[CategorySeed] = [
     CategorySeed(slug, label, None, index)
@@ -110,7 +130,8 @@ CATEGORIES: list[CategorySeed] = [
 ]
 
 #: Only leaves are assignable to a deal (`deals.category_slug`, app-enforced).
-LEAF_CATEGORY_SLUGS = frozenset(slug for slug, _ in _LEAVES)
+#: `uncategorized` is terminal despite having no parent, so it belongs here too.
+LEAF_CATEGORY_SLUGS = frozenset([slug for slug, _ in _LEAVES] + [UNCATEGORIZED_SLUG])
 CATEGORY_SLUGS = frozenset(category.slug for category in CATEGORIES)
 
 

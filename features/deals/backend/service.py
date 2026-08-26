@@ -15,7 +15,7 @@ from html.parser import HTMLParser
 from typing import Any, Iterable
 from urllib.parse import parse_qs, unquote, urljoin, urlparse, urlunparse
 
-from features.deals.backend.taxonomy import ATTRIBUTES
+from features.deals.backend.taxonomy import ATTRIBUTES, UNCATEGORIZED_SLUG
 
 _TRACKING_PARAMS = frozenset(
     {
@@ -970,7 +970,10 @@ def _infer_category(
     fallback = _fallback_category_from_title(title)
     if fallback:
         return fallback
-    return "Books" if "book" in lowered else "electronics.tv"
+    # "Books" was never a taxonomy slug — it is a label, and returning it here
+    # produced a category the FK could not resolve. The other arm defaulted the
+    # rest of the catalogue to a TV.
+    return "books.general" if "book" in lowered else UNCATEGORIZED_SLUG
 
 
 def _fallback_category_from_title(title: str) -> str | None:

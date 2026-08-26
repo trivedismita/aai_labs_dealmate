@@ -172,7 +172,10 @@ _TAXONOMY_DEFS: tuple[CategoryDefinition, ...] = (
         "Laptop",
         (
             "laptop",
-            "notebook",
+            # Not bare "notebook": a Mead 5-Subject Notebook is stationery, and
+            # deal feeds carry far more paper notebooks than notebook PCs.
+            "notebook computer",
+            "notebook pc",
             "macbook",
             "chromebook",
             "ultrabook",
@@ -283,12 +286,14 @@ _TAXONOMY_DEFS: tuple[CategoryDefinition, ...] = (
         "electronics.tablet",
         "Tablet",
         (
-            "tablet",
+            # Not bare "tablet": supplements are sold by the tablet, and
+            # "Iron 65mg 100 Tablets" is not an iPad. Device senses only.
             "ipad",
             "galaxy tab",
             "android tablet",
             "fire tablet",
             "tablet computer",
+            "tablet pc",
         ),
         "electronics",
     ),
@@ -362,7 +367,39 @@ _TAXONOMY_DEFS: tuple[CategoryDefinition, ...] = (
             "steamer",
             "vacuum cleaner",
             "space heater",
-            "iron",
+            # Not bare "iron": it is also a supplement ("Iron 65mg") and a golf
+            # club ("Golf Iron Set").
+            "steam iron",
+            "clothes iron",
+        ),
+        "home",
+    ),
+    CategoryDefinition(
+        "home.office",
+        "Office & School",
+        (
+            "notebook",
+            "composition notebook",
+            "pen",
+            "pens",
+            "gel pen",
+            "marker",
+            "markers",
+            "sharpie",
+            "pencil",
+            "highlighter",
+            "binder",
+            "folder",
+            "sticky notes",
+            "post-it",
+            "copy paper",
+            "printer paper",
+            "planner",
+            "backpack",
+            "stapler",
+            "scissors",
+            "index cards",
+            "school supplies",
         ),
         "home",
     ),
@@ -541,6 +578,13 @@ _TAXONOMY_DEFS: tuple[CategoryDefinition, ...] = (
             "baby formula",
             "baby food",
             "baby gear",
+            # Longer than the bare "monitor" in electronics.accessory, so it
+            # outscores it — a baby monitor is nursery gear, not a display.
+            "baby monitor",
+            "baby wipes",
+            "crib",
+            "bassinet",
+            "high chair",
         ),
         "baby",
     ),
@@ -699,6 +743,17 @@ _TAXONOMY_DEFS: tuple[CategoryDefinition, ...] = (
             "gummy vitamin",
             "protein powder",
             "protein bar",
+            # Dosage forms. These are what a supplement listing actually says,
+            # and without them "Iron 65mg 100 Tablets" had no supplement
+            # evidence at all to outweigh a device keyword.
+            "softgel",
+            "softgels",
+            "capsule",
+            "capsules",
+            "gummies",
+            "chewables",
+            "mcg",
+            "mg",
         ),
         "health",
     ),
@@ -819,9 +874,17 @@ _PUNCTUATION_FOLD = str.maketrans(
 )
 
 
+#: Dosage and weight units written flush against their number ("65mg"). The
+#: digit is a word character, so it blocks the opening boundary in `_mentions`
+#: and "mg" never matched. Split only this closed list of units — a blanket
+#: digit/letter split would also break "4k" and "8k", which are real keywords.
+_ATTACHED_UNIT_RE = re.compile(r"(\d)\s*(mg|mcg|iu|ct|oz|ml|lb|kg)(?![a-z0-9])")
+
+
 def _fold(text: str) -> str:
-    """Lowercase and fold typographic punctuation to its ASCII equivalent."""
-    return (text or "").translate(_PUNCTUATION_FOLD).lower()
+    """Lowercase, fold typographic punctuation, and detach dosage units."""
+    folded = (text or "").translate(_PUNCTUATION_FOLD).lower()
+    return _ATTACHED_UNIT_RE.sub(r"\1 \2", folded)
 
 
 def _mentions(needle: str, text: str) -> bool:

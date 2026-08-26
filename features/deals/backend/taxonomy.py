@@ -111,6 +111,7 @@ _LEAVES = [
     ("electronics.tablet", "Tablet"),
     ("electronics.accessory", "Accessory"),
     ("home.cleaning", "Cleaning"),
+    ("home.office", "Office & School"),
     ("health.supplement", "Supplement"),
     ("pets.pet-food", "Pet Food"),
     ("books.general", "Books"),

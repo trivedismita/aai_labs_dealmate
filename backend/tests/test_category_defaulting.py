@@ -133,6 +133,61 @@ def test_typographic_apostrophes_match_ascii_keywords(title, expected):
     assert classify_category(title).slug == expected
 
 
+# Words that name a tech product in one sense and something ordinary in
+# another. Whole-word matching does not help — the word really is present — so
+# each is either narrowed to its device sense or outscored by a longer keyword
+# from the category that actually owns it.
+POLYSEMOUS_KEYWORDS = [
+    # "notebook" is stationery far more often than it is a laptop
+    ("Mead Five Star 5-Subject Notebook 200 Pages", "home.office"),
+    ("Composition Notebook 3-Pack Wide Ruled", "home.office"),
+    ("Dell XPS 13 Notebook Computer", "electronics.laptop"),
+    # "tablet" is a dosage form
+    ("Nature's Bounty Iron 65mg 100 Tablets", "health.supplement"),
+    ("Nature Made Vitamin D3 300 Tablets", "health.supplement"),
+    ("Amazon Fire HD 10 Tablet", "electronics.tablet"),
+    ("Apple iPad Air 11-inch 128GB", "electronics.tablet"),
+    # "iron" is a supplement and a golf club as well as an appliance
+    ("Rowenta Steam Iron for Clothes", "home.appliance"),
+    # "monitor" is nursery equipment as well as a display
+    ("Infant Optics Baby Monitor DXR-8", "baby.gear"),
+    ('Samsung 27" Curved Gaming Monitor', "electronics.accessory"),
+]
+
+
+@pytest.mark.parametrize("title,expected", POLYSEMOUS_KEYWORDS)
+def test_polysemous_keywords_resolve_to_the_right_sense(title, expected):
+    assert classify_category(title).slug == expected
+
+
+@pytest.mark.parametrize(
+    "title,expected",
+    [
+        ("Nature's Bounty Iron 65mg 100 Tablets", "health.supplement"),
+        ("Zinc 50mg 250 Tablets", "health.supplement"),
+        ("Vitamin B12 1000mcg Softgels", "health.supplement"),
+    ],
+)
+def test_dosage_units_attached_to_their_number_still_match(title, expected):
+    """"65mg" is one token, so the digit blocked the boundary before "mg" and
+    the supplement had no evidence of being one."""
+    assert classify_category(title).slug == expected
+
+
+@pytest.mark.parametrize(
+    "title,expected",
+    [
+        ('Samsung 65" 4K QLED Smart TV', "electronics.tv"),
+        ('Hisense 75" 8K Mini-LED TV', "electronics.tv"),
+        ("TP-Link AC1300 USB WiFi Adapter", "electronics.laptop"),
+    ],
+)
+def test_detaching_dosage_units_does_not_split_real_keywords(title, expected):
+    """The unit split is a closed list precisely so "4k", "8k" and "ac1300"
+    survive it."""
+    assert classify_category(title).slug == expected
+
+
 def test_every_classifier_output_is_a_seeded_slug():
     """Ingestion drops any category the taxonomy does not seed.
 

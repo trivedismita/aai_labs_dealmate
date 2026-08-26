@@ -148,6 +148,9 @@ export function AlertsTab({ onSave, onOpen, onCountsChange }: AlertsTabProps) {
               onClearCategory={() =>
                 setParseRes((prev) => (prev ? { ...prev, parsed: { ...prev.parsed, category: null } } : null))
               }
+              onClearBrand={() =>
+                setParseRes((prev) => (prev ? { ...prev, parsed: { ...prev.parsed, brand: null } } : null))
+              }
               onPriceChange={(price) =>
                 setParseRes((prev) =>
                   prev ? { ...prev, parsed: { ...prev.parsed, max_price: price, currency: price != null ? "USD" : null } } : null,

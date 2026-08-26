@@ -157,6 +157,8 @@ ATTRIBUTES: list[AttributeSeed] = [
     AttributeSeed("fragrance-free", "Fragrance Free", "health"),
     AttributeSeed("waterproof", "Waterproof", "feature"),
     AttributeSeed("cotton", "Cotton", "material"),
+    # Activity attributes — additive per §3.4, needed for "adidas running shoes" example.
+    AttributeSeed("running", "Running", "activity"),
 ]
 
 ATTRIBUTE_SLUGS = frozenset(attribute.slug for attribute in ATTRIBUTES)

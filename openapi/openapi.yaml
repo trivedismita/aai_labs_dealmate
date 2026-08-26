@@ -1278,14 +1278,24 @@ paths:
         forever.
 
 
-        Rate limit: 30 / hour / user (LLM cost).'
+        Rate limit: 30 / hour / user enforced in-memory (Week 4 → Redis). Brand handling includes hyphen/space
+        variants (instant pot ↔ instant-pot).'
       operationId: parse_v1_alerts_parse_post
+      parameters:
+      - name: dealmate_session
+        in: cookie
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Dealmate Session
       requestBody:
+        required: true
         content:
           application/json:
             schema:
               $ref: '#/components/schemas/ParseAlertRequest'
-        required: true
       responses:
         '200':
           description: Successful Response
@@ -3178,6 +3188,11 @@ components:
           type: string
           title: Currency
           default: USD
+        brand:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Brand
       type: object
       title: ParsedAlert
     PatchAlertRequest:

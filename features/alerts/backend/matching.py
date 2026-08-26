@@ -32,13 +32,18 @@ def deal_matches(deal: Deal, parsed: dict) -> bool:
     category = parsed.get("category")
     attributes = parsed.get("attributes") or []
     max_price = parsed.get("max_price")
+    brand = parsed.get("brand")
 
-    if not category and not attributes and max_price is None:
+    if not category and not attributes and max_price is None and not brand:
         return False
     if category and deal.category_slug != category:
         return False
     if attributes and not set(attributes) <= set(deal.attributes or []):
         return False
+    if brand:
+        deal_brand = (deal.brand_slug or "").lower()
+        if deal_brand != brand.lower():
+            return False
     if max_price is not None:
         try:
             if deal.price_current > Decimal(str(max_price)):
@@ -71,7 +76,9 @@ def match_new_deal(db: Session, deal: Deal) -> int:
             continue
         db.execute(
             pg_insert(AlertMatch)
-            .values(alert_id=alert.id, deal_id=deal.deal_id, matched_at=deal.published_at)
+            .values(
+                alert_id=alert.id, deal_id=deal.deal_id, matched_at=deal.published_at
+            )
             .on_conflict_do_nothing(index_elements=["alert_id", "deal_id"])
         )
         matched += 1
@@ -98,7 +105,9 @@ def backfill_alert(db: Session, alert: Alert) -> int:
             continue
         db.execute(
             pg_insert(AlertMatch)
-            .values(alert_id=alert.id, deal_id=deal.deal_id, matched_at=deal.published_at)
+            .values(
+                alert_id=alert.id, deal_id=deal.deal_id, matched_at=deal.published_at
+            )
             .on_conflict_do_nothing(index_elements=["alert_id", "deal_id"])
         )
         matched += 1

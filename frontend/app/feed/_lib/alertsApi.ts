@@ -28,6 +28,7 @@ interface WireParsed {
   attributes: string[];
   max_price: string | null;
   currency: string;
+  brand: string | null;
 }
 
 interface WireAmbiguity {
@@ -86,6 +87,7 @@ function toParsedAlert(wire: WireParsed): ParsedAlert {
     attributes: wire.attributes ?? [],
     max_price: wire.max_price != null ? Number(wire.max_price) : null,
     currency: wire.currency ?? null,
+    brand: wire.brand ?? null,
   };
 }
 
@@ -96,6 +98,7 @@ function toWireParsed(parsed: ParsedAlert): WireParsed {
     // Decimal string, two places — money is never a float on the wire (§6.0).
     max_price: parsed.max_price != null ? parsed.max_price.toFixed(2) : null,
     currency: "USD",
+    brand: parsed.brand ?? null,
   };
 }
 
@@ -112,6 +115,7 @@ function toAlertRow(wire: WireAlert): AlertRow {
       category: parsed.category ? 1 : 0,
       attributes: parsed.attributes.length ? 1 : 0,
       max_price: parsed.max_price != null ? 1 : 0,
+      brand: parsed.brand ? 1 : 0,
     },
     ambiguities: (wire.ambiguities ?? []).map((a) => ({
       field: "general" as const,
@@ -131,8 +135,8 @@ function toAlertRow(wire: WireAlert): AlertRow {
 export async function parseAlert(raw: string): Promise<ParseAlertResponse> {
   if (!raw.trim()) {
     return {
-      parsed: { category: null, attributes: [], max_price: null, currency: null },
-      confidence: { category: 0, attributes: 0, max_price: 0 },
+      parsed: { category: null, attributes: [], max_price: null, currency: null, brand: null },
+      confidence: { category: 0, attributes: 0, max_price: 0, brand: 0 },
       ambiguities: [],
     };
   }
@@ -153,6 +157,7 @@ export async function parseAlert(raw: string): Promise<ParseAlertResponse> {
       category: wire.confidence.category ?? 0,
       attributes: wire.confidence.attributes ?? 0,
       max_price: wire.confidence.max_price ?? 0,
+      brand: wire.confidence.brand ?? 0,
     },
     ambiguities: wire.ambiguities.map((a) => ({
       field: "general" as const,

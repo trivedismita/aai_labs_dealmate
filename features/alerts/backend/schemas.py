@@ -23,6 +23,7 @@ class ParsedAlert(BaseModel):
     attributes: list[str] = Field(default_factory=list)
     max_price: DecimalStr | None = None
     currency: str = "USD"
+    brand: str | None = None
 
 
 class Ambiguity(BaseModel):
@@ -35,7 +36,9 @@ class Ambiguity(BaseModel):
 
 
 class ParseAlertRequest(BaseModel):
-    raw_nl_input: str = Field(min_length=1, max_length=500, examples=["65-inch OLED under $800"])
+    raw_nl_input: str = Field(
+        min_length=1, max_length=500, examples=["65-inch OLED under $800"]
+    )
 
 
 class ParseAlertResponse(BaseModel):

@@ -202,6 +202,7 @@ export interface AlertConfidence {
   category: number; // 0..1
   attributes: number;
   max_price: number;
+  brand?: number;
 }
 
 export interface AlertAmbiguity {

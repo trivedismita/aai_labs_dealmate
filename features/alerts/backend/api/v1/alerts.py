@@ -14,7 +14,7 @@ import uuid
 from typing import Annotated
 
 import sqlalchemy as sa
-from fastapi import APIRouter, Depends, Response, status
+from fastapi import APIRouter, Depends, Request, Response, status
 from sqlalchemy.orm import Session
 
 from backend.app.core.errors import APIError, ErrorCode, responses
@@ -25,6 +25,7 @@ from features.alerts.backend.matching import backfill_alert, match_counts
 from features.alerts.backend.models import Alert as AlertModel
 from features.alerts.backend.models import AlertMatch
 from features.alerts.backend.parser import parse_alert, validate_parsed
+from features.alerts.backend.ratelimit import enforce_parse_rate_limit
 from features.alerts.backend.schemas import (
     MAX_ACTIVE_ALERTS_PER_USER,
     Alert,
@@ -63,14 +64,25 @@ router = APIRouter(prefix="/v1/alerts", tags=["alerts"])
         "Every parsed value is validated against the taxonomy. Unrecognised tokens "
         "go to `ambiguities` — the parser never invents an enum value, because an "
         "invented slug would silently match nothing forever.\n\n"
-        "Rate limit: 30 / hour / user (LLM cost)."
+        "Rate limit: 30 / hour / user enforced in-memory (Week 4 → Redis). "
+        "Brand handling includes hyphen/space variants (instant pot ↔ instant-pot)."
     ),
     responses=responses(401, 403, 422, 429),
 )
 def parse(
     payload: ParseAlertRequest,
+    request: Request,
+    context: SessionContext,
     db: Annotated[Session, Depends(get_session)],
 ) -> ParseAlertResponse:
+    # Rate limit: per user if logged in else per IP
+    _, user = context
+    try:
+        user_id = str(user.id) if user else None
+    except Exception:
+        user_id = None
+    enforce_parse_rate_limit(request, user_id)
+
     try:
         taxonomy = read_taxonomy(db)
         if not taxonomy.categories:
@@ -127,10 +139,15 @@ def create_alert(
         )
 
     parsed = _sync_alert_taxonomy(db, payload.parsed)
-    if parsed.category is None and not parsed.attributes and parsed.max_price is None:
+    if (
+        parsed.category is None
+        and not parsed.attributes
+        and parsed.max_price is None
+        and not parsed.brand
+    ):
         raise APIError(
             ErrorCode.VALIDATION_FAILED,
-            "An alert needs at least a category, an attribute, or a maximum price — "
+            "An alert needs at least a category, an attribute, a brand, or a maximum price — "
             "otherwise it would match every deal.",
             field="parsed",
         )
@@ -324,13 +341,17 @@ def _sync_alert_taxonomy(db: Session, parsed: ParsedAlert) -> ParsedAlert:
         )
         category_slugs = {c.slug for c in taxonomy.categories}
         attribute_slug_set = {a.slug for a in taxonomy.attributes}
+        brand_slug_set = {b.slug for b in taxonomy.brands}
         if category_slug:
             category_slugs.add(category_slug)
         attribute_slug_set.update(attribute_slugs)
+        # brand is validated against taxonomy, not auto-synced (no custom brand creation)
         normalized = parsed.model_copy(
             update={"category": category_slug, "attributes": attribute_slugs}
         )
-        return validate_parsed(normalized, category_slugs, attribute_slug_set)
+        return validate_parsed(
+            normalized, category_slugs, attribute_slug_set, brand_slug_set
+        )
     except ValueError as exc:
         raise APIError(ErrorCode.VALIDATION_FAILED, str(exc), field="parsed") from exc
 

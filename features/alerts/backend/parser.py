@@ -27,6 +27,12 @@ _CATEGORY_WORDS: dict[str, str] = {
     "tvs": "electronics.tv",
     "television": "electronics.tv",
     "oled tv": "electronics.tv",
+    "qled tv": "electronics.tv",
+    "oled": "electronics.tv",
+    "qled": "electronics.tv",
+    "mini-led": "electronics.tv",
+    "4k tv": "electronics.tv",
+    "4k television": "electronics.tv",
     "laptop": "electronics.laptop",
     "laptops": "electronics.laptop",
     "notebook": "electronics.laptop",
@@ -47,6 +53,8 @@ _CATEGORY_WORDS: dict[str, str] = {
     "kettle": "home.kitchen",
     "blender": "home.kitchen",
     "cookware": "home.kitchen",
+    "instant pot": "home.kitchen",
+    "instant-pot": "home.kitchen",
     "furniture": "home.furniture",
     "desk": "home.furniture",
     "chair": "home.furniture",
@@ -56,6 +64,13 @@ _CATEGORY_WORDS: dict[str, str] = {
     "sneakers": "apparel.shoes",
     "trainers": "apparel.shoes",
     "boots": "apparel.shoes",
+    "running shoes": "apparel.shoes",
+    "air force": "apparel.shoes",
+    "air force 1": "apparel.shoes",
+    "air force one": "apparel.shoes",
+    "af1": "apparel.shoes",
+    "nike": "apparel.shoes",
+    "adidas": "apparel.shoes",
     "console": "gaming.console",
     "switch": "gaming.console",
     "playstation": "gaming.console",
@@ -114,6 +129,13 @@ _ATTRIBUTE_WORDS: dict[str, str] = {
     "stackable": "stackable",
     "smart tv": "smart-tv",
     "smart-tv": "smart-tv",
+    # Activity attributes — additive, maps running family to running slug
+    "running": "running",
+    "run": "running",
+    "runner": "running",
+    "trail": "running",
+    "basketball": "running",
+    "running shoes": "running",
 }
 
 #: Vague budget words. These become an ambiguity, never a silent number — a user
@@ -212,14 +234,14 @@ def parse_alert(
         attributes=matched_attributes,
         max_price=f"{max_price:.2f}" if max_price is not None else None,
         currency="USD",
+        brand=brand,
     )
     confidence = {
         "category": category_confidence,
         "attributes": 0.85 if matched_attributes else 0.4,
         "max_price": price_confidence,
+        "brand": 0.9 if brand else 0.0,
     }
-    if brand:
-        confidence["brand"] = 0.9
     return parsed, confidence, ambiguities
 
 
@@ -266,10 +288,32 @@ def _match_attributes(text: str, attributes: list[AttributeValue]) -> list[str]:
 
 
 def _match_brand(text: str, brands: list[BrandValue]) -> str | None:
+    # Handle both hyphen and space variants (instant pot ↔ instant-pot) by checking
+    # multiple normalizations. We test against original lower text and a spaced
+    # version where hyphens are spaces, so "instant-pot" matches "instant pot".
+    text_spaced = text.replace("-", " ")
     for brand in brands:
-        phrases = {brand.slug.replace("-", " "), brand.label.lower()}
-        if any(re.search(rf"(?<!\w){re.escape(p)}(?!\w)", text) for p in phrases):
-            return brand.slug
+        slug = brand.slug.lower()
+        label = brand.label.lower()
+        # Build variants: slug, slug with spaces, label, label with hyphen, slug without hyphen, etc.
+        phrases = {
+            slug,
+            slug.replace("-", " "),
+            slug.replace("-", ""),
+            label,
+            label.replace(" ", "-"),
+            label.replace(" ", " "),
+            label.replace("-", " "),
+            label.replace("-", ""),
+        }
+        # Check both raw and spaced text for each phrase
+        for phrase in phrases:
+            if not phrase:
+                continue
+            # word-boundary match on both original and hyphen-normalized text
+            pattern = rf"(?<!\w){re.escape(phrase)}(?!\w)"
+            if re.search(pattern, text) or re.search(pattern, text_spaced):
+                return brand.slug
     return None
 
 
@@ -281,12 +325,19 @@ def _infer_category(raw: str, attributes: list[str], brand: str | None) -> str |
     )
     text = re.sub(r"\$\s*[\d,]+(?:\.\d{1,2})?", " ", text)
     for attribute in attributes:
-        text = re.sub(
-            rf"(?<!\w){re.escape(attribute.replace('-', ' '))}(?!\w)", " ", text
-        )
-        text = re.sub(rf"(?<!\w){re.escape(attribute)}(?!\w)", " ", text)
+        for variant in {
+            attribute,
+            attribute.replace("-", " "),
+            attribute.replace("-", ""),
+        }:
+            if not variant:
+                continue
+            text = re.sub(rf"(?<!\w){re.escape(variant)}(?!\w)", " ", text)
     if brand:
-        text = re.sub(rf"(?<!\w){re.escape(brand.replace('-', ' '))}(?!\w)", " ", text)
+        for variant in {brand, brand.replace("-", " "), brand.replace("-", "")}:
+            if not variant:
+                continue
+            text = re.sub(rf"(?<!\w){re.escape(variant)}(?!\w)", " ", text)
     stop_words = frozenset(
         {
             "a",
@@ -352,6 +403,7 @@ def validate_parsed(
     parsed: ParsedAlert,
     category_slugs: set[str] | frozenset[str] | None = None,
     attribute_slugs: set[str] | frozenset[str] | None = None,
+    brand_slugs: set[str] | frozenset[str] | None = None,
 ) -> ParsedAlert:
     """Re-validate a client-supplied `parsed` before it is stored.
 
@@ -363,11 +415,18 @@ def validate_parsed(
         category_slugs = _CATEGORY_SLUGS
     if attribute_slugs is None:
         attribute_slugs = _ATTRIBUTE_SLUGS
+    if brand_slugs is None:
+        brand_slugs = _BRAND_SLUGS
     category = parsed.category if parsed.category in category_slugs else None
     attributes = [a for a in parsed.attributes if a in attribute_slugs]
+    brand = parsed.brand if parsed.brand in brand_slugs else None
     max_price = parsed.max_price
     if max_price is not None and _clamp(max_price) is None:
         max_price = None
     return ParsedAlert(
-        category=category, attributes=attributes, max_price=max_price, currency="USD"
+        category=category,
+        attributes=attributes,
+        max_price=max_price,
+        currency="USD",
+        brand=brand,
     )

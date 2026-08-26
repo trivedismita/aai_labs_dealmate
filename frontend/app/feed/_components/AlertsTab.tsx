@@ -26,25 +26,48 @@ export function AlertsTab({ onSave, onOpen, onCountsChange }: AlertsTabProps) {
   const [lastViewed, setLastViewedState] = useState<Record<string, string>>({});
   const [fullMatches, setFullMatches] = useState<Record<string, AlertMatch[]>>({});
 
-  // Debounced parse
+  // Debounced parse with seq dedup + error handling (Phase 1: abort+seq was in alertsApi but removed)
+  // Fixes "dell monitor under 400" showing Parsing… forever when LLM gateway times out or 429 rate limit.
   useEffect(() => {
     if (!raw.trim()) {
       // eslint-disable-next-line react-hooks/set-state-in-effect -- clear parse when input empty
       setParseRes(null);
+      setParsing(false);
       return;
     }
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- sequence tracking for dedup
+    let cancelled = false;
     const t = setTimeout(() => {
       void (async () => {
         setParsing(true);
+        setError(null);
         try {
           const res = await parseAlert(raw);
-          setParseRes(res);
+          if (!cancelled) {
+            setParseRes(res);
+          }
+        } catch (e) {
+          if (!cancelled) {
+            const msg = (e as Error).message || "Unable to parse";
+            // Surface rate limit / validation errors rather than silently leaving Create disabled
+            if (msg.toLowerCase().includes("rate limit")) {
+              setError(msg + " — try again in a minute. Showing last understanding if available.");
+            } else {
+              setError(msg);
+            }
+            // Keep previous parseRes if exists so user can still create from last understanding
+          }
         } finally {
-          setParsing(false);
+          if (!cancelled) {
+            setParsing(false);
+          }
         }
       })();
-    }, 500);
-    return () => clearTimeout(t);
+    }, 350);
+    return () => {
+      cancelled = true;
+      clearTimeout(t);
+    };
   }, [raw]);
 
   // Load alerts – parallelize per-alert matches (was sequential await in loop → N+1 blocking)
@@ -80,7 +103,20 @@ export function AlertsTab({ onSave, onOpen, onCountsChange }: AlertsTabProps) {
   }, []);
 
   async function handleCreate() {
-    if (!raw.trim() || !parseRes) return;
+    if (!raw.trim()) {
+      setError("Type something first — e.g. 'dell monitor under $400'");
+      return;
+    }
+    if (!parseRes) {
+      setError("Still parsing or rate-limited — wait a moment then try again. If this persists, try a simpler phrase like 'monitor under $400'.");
+      return;
+    }
+    // Must have at least one criterion (category, attribute, brand, or price) — otherwise matches every deal
+    const p = parseRes.parsed;
+    if (!p.category && (!p.attributes || p.attributes.length === 0) && p.max_price == null && !p.brand) {
+      setError("We couldn't understand a category, brand, or price from that — try 'dell monitor under $400'.");
+      return;
+    }
     setCreating(true);
     setError(null);
     try {
@@ -93,9 +129,29 @@ export function AlertsTab({ onSave, onOpen, onCountsChange }: AlertsTabProps) {
       }
       await load();
     } catch (e) {
-      // The server's message is the useful one — "You already have 20 active
-      // alerts", "Sign in to continue" — so it is shown rather than replaced.
-      setError((e as Error).message);
+      const msg = (e as Error).message || "";
+      // CSRF failure means session cookie still present but csrf cookie was deleted via JS (handleSessionExpired can't delete HttpOnly session)
+      // Surface actionable message and trigger re-login
+      if (msg.toLowerCase().includes("csrf")) {
+        setError("CSRF token missing or invalid — your session expired. Please log out and log in again, or clear cookies for localhost and sign in as demo@example.com / dealmate-demo.");
+        try {
+          if (typeof window !== "undefined") {
+            // Try to clear via logout endpoint so HttpOnly session is removed too
+            const m = document.cookie.match(/(?:^|; )dealmate_csrf=([^;]*)/);
+            const csrf = m ? decodeURIComponent(m[1]) : "";
+            await fetch("http://localhost:8000/v1/auth/logout", {
+              method: "POST",
+              credentials: "include",
+              headers: csrf ? { "X-CSRF-Token": csrf } : {},
+            }).catch(() => {});
+            window.dispatchEvent(new CustomEvent("dealmate:auth-changed"));
+          }
+        } catch {}
+      } else {
+        // The server's message is the useful one — "You already have 20 active
+        // alerts", "Sign in to continue" — so it is shown rather than replaced.
+        setError(msg);
+      }
     } finally {
       setCreating(false);
     }

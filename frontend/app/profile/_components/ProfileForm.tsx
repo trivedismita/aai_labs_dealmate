@@ -793,39 +793,8 @@ export function ProfileForm({ mode }: ProfileFormProps) {
               <p className="mt-1 text-sm text-ink-secondary">
                 {profile.categories.length === 0
                   ? 'Select a category first — AI will suggest closely related attributes.'
-                  : 'Type and press Enter — e.g. wireless, OLED, 65-inch. AI suggestions refresh based on your categories.'}
+                  : 'AI suggestions refresh based on your categories. Click to select.'}
               </p>
-              <div className="mt-3 flex gap-2">
-                <input
-                  value={attrInput}
-                  onChange={(e) => setAttrInput(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' && attrInput.trim()) {
-                      e.preventDefault();
-                      const v = attrInput.trim().toLowerCase();
-                      if (v && !profile.attributes.map((x) => x.toLowerCase()).includes(v)) {
-                        updateProfile({ attributes: [...profile.attributes, v] });
-                      }
-                      setAttrInput('');
-                    }
-                  }}
-                  className="h-11 flex-1 rounded-2xl border border-border bg-white px-3 text-sm outline-none focus:border-fb"
-                  placeholder="e.g. wireless, OLED, organic"
-                />
-                <button
-                  type="button"
-                  onClick={() => {
-                    const v = attrInput.trim().toLowerCase();
-                    if (v && !profile.attributes.map((x) => x.toLowerCase()).includes(v)) {
-                      updateProfile({ attributes: [...profile.attributes, v] });
-                      setAttrInput('');
-                    }
-                  }}
-                  className="rounded-full bg-fb px-5 text-sm font-bold text-white"
-                >
-                  Add
-                </button>
-              </div>
               <div className="mt-3 flex flex-wrap gap-2">
                 {profile.attributes.length === 0 ? (
                   <span className="text-sm text-ink-secondary">No attributes yet — try “wireless”.</span>
@@ -996,8 +965,8 @@ export function ProfileForm({ mode }: ProfileFormProps) {
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div>
             <p className="text-sm font-semibold uppercase tracking-[0.22em] text-fb">Step {step} of 3</p>
-            <h1 className="mt-2 font-display text-[40px] font-bold leading-none tracking-tight text-ink md:text-[52px]">Tell us what you love — 90s</h1>
-            <p className="mt-3 max-w-2xl text-[15px] leading-7 text-ink-secondary">Powers cosine retrieval. Require ≥1 category, 1+ merchant, valid budget. Skip shows empty feed + CTA (skippable).</p>
+            <h1 className="mt-2 font-display text-[40px] font-bold leading-none tracking-tight text-ink md:text-[52px]">Onboarding</h1>
+            <p className="mt-3 max-w-2xl text-[15px] leading-7 text-ink-secondary">Choose your favorite categories and merchants to personalize your feed.</p>
             <div className="mt-4 h-2 w-full max-w-md overflow-hidden rounded-full bg-border">
               <div className="h-full bg-fb transition-all" style={{ width: `${(step / 3) * 100}%` }} />
             </div>
@@ -1115,39 +1084,8 @@ export function ProfileForm({ mode }: ProfileFormProps) {
                 <p className="mt-1 text-sm text-ink-secondary">
                   {profile.categories.length === 0
                     ? 'Select a category first — AI suggests closely related attributes.'
-                    : 'Live AI taxonomy — suggestions refresh when you change categories. Type + Enter for any.'}
+                    : 'AI suggestions refresh when you change categories. Click to select.'}
                 </p>
-                <div className="mt-3 flex gap-2">
-                  <input
-                    value={attrInput}
-                    onChange={(e) => setAttrInput(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' && attrInput.trim()) {
-                        e.preventDefault();
-                        const v = attrInput.trim().toLowerCase();
-                        if (v && !profile.attributes.map((x) => x.toLowerCase()).includes(v)) {
-                          updateProfile({ attributes: [...profile.attributes, v] });
-                        }
-                        setAttrInput('');
-                      }
-                    }}
-                    className="h-11 flex-1 rounded-2xl border border-border bg-white px-3 text-sm outline-none focus:border-fb"
-                    placeholder="e.g. wireless, OLED, organic"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const v = attrInput.trim().toLowerCase();
-                      if (v && !profile.attributes.map((x) => x.toLowerCase()).includes(v)) {
-                        updateProfile({ attributes: [...profile.attributes, v] });
-                        setAttrInput('');
-                      }
-                    }}
-                    className="rounded-full bg-fb px-5 text-sm font-bold text-white"
-                  >
-                    Add
-                  </button>
-                </div>
                 <div className="mt-3 flex flex-wrap gap-2">
                   {profile.attributes.length === 0 ? (
                     <span className="text-sm text-ink-secondary">Selected attributes show as chips. Try “wireless” then Enter.</span>

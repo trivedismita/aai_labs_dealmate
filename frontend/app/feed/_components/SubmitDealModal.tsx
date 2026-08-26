@@ -366,10 +366,6 @@ export function SubmitDealModal({ open, onClose, onPublished }: SubmitDealModalP
             </p>
           )}
         </form>
-
-        <p className="mt-5 text-center text-[11px] leading-4 text-ink-tertiary">
-          Everything stays on feed. No new page. After publish, the deal is pinned as saved and appears at the top.
-        </p>
       </div>
     </div>
   );

@@ -260,3 +260,46 @@ def test_tie_break_does_not_depend_on_taxonomy_ordering():
     a TV purely because of list order."""
     result = classify_category("zzzz qqqq xxxx")
     assert not result.slug.startswith("electronics")
+
+
+# Keywords that looked safe in isolation and were not, caught by dumping every
+# proposed reclassification against real production titles before applying it.
+# Each pair is the false positive and the true positive it must not cost us.
+KEYWORD_FALSE_POSITIVES = [
+    # "gummies" is candy; supplements say "gummy vitamins"
+    ("Jolly Rancher Sour Gummies 6.5-oz", "grocery.pantry"),
+    ("Haribo Goldbears Gummy Bears 5-lb", "grocery.pantry"),
+    ("Vitafusion Multivitamin Gummies 250ct", "health.supplement"),
+    # "spice" is Old Spice, a deodorant
+    ("Costco 4-Pk Old Spice Men's Deodorant", "apparel.mens"),
+    ("McCormick Taco Seasoning Mix 24-Pack", "grocery.pantry"),
+    # "ratchet" is a belt as often as a wrench
+    ("CHAOREN Men's Leather Micro-Adjustable Ratchet Belt", "apparel.mens"),
+    ('Lexivon Torque Wrenches 1/2"', "tools.power"),
+    # "sponge" is makeup
+    ("Makeup Sponge 5-Pack Only $2.69", "beauty.skincare"),
+    ("Palmolive Dish Soap 32.5oz", "home.cleaning"),
+]
+
+
+@pytest.mark.parametrize("title,expected", KEYWORD_FALSE_POSITIVES)
+def test_keywords_do_not_capture_unrelated_products(title, expected):
+    assert classify_category(title).slug == expected
+
+
+@pytest.mark.parametrize(
+    "title,expected",
+    [
+        ("Samsung Galaxy S24 128GB Unlocked", "electronics.phone"),
+        ("Samsung Galaxy S23 Ultra 512GB", "electronics.phone"),
+    ],
+)
+def test_model_numbers_do_not_break_the_keyword_boundary(title, expected):
+    """A model number runs straight into the product name, so "galaxy s" has to
+    reach "Galaxy S24".
+
+    Without this the phone matched no keyword at all and fell through to the
+    brand map, where samsung maps to electronics.tv — a Galaxy phone was being
+    filed as a television.
+    """
+    assert classify_category(title).slug == expected

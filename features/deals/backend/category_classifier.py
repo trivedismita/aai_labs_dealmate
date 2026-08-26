@@ -395,7 +395,6 @@ _TAXONOMY_DEFS: tuple[CategoryDefinition, ...] = (
             "copy paper",
             "printer paper",
             "planner",
-            "backpack",
             "stapler",
             "scissors",
             "index cards",
@@ -421,7 +420,9 @@ _TAXONOMY_DEFS: tuple[CategoryDefinition, ...] = (
             "toilet paper",
             "trash bag",
             "trash bags",
-            "sponge",
+            # Not bare "sponge": makeup sponges are beauty.
+            "cleaning sponge",
+            "scrub sponge",
             "mop",
             "broom",
         ),
@@ -617,13 +618,17 @@ _TAXONOMY_DEFS: tuple[CategoryDefinition, ...] = (
             "rice",
             "flour",
             "sugar",
-            "spice",
+            # Not bare "spice": Old Spice is a deodorant brand.
             "seasoning",
             "soda",
             "sparkling water",
             "granola",
             "oatmeal",
             "candy",
+            # Where "gummies" actually belongs — supplements say "gummy
+            # vitamins", candy just says gummies.
+            "gummies",
+            "gummy",
             "popcorn",
             "chips",
             "crackers",
@@ -674,7 +679,8 @@ _TAXONOMY_DEFS: tuple[CategoryDefinition, ...] = (
             "socket",
             "socket set",
             "wrench",
-            "ratchet",
+            # Not bare "ratchet": ratchet *belts* are menswear.
+            "ratchet wrench",
             "pliers",
             # Not bare "hammer": Arm & Hammer is a laundry and baking-soda
             # brand and shows up constantly in deal feeds.
@@ -750,7 +756,8 @@ _TAXONOMY_DEFS: tuple[CategoryDefinition, ...] = (
             "softgels",
             "capsule",
             "capsules",
-            "gummies",
+            # Not bare "gummies": Jolly Rancher Sour Gummies is candy.
+            "gummy vitamins",
             "chewables",
             "mcg",
             "mg",
@@ -899,10 +906,15 @@ def _mentions(needle: str, text: str) -> bool:
     A trailing plural is allowed so "book" still matches "books" — the closing
     boundary keeps that from re-opening the substring hole, since "pan" gains
     "pans" but still cannot reach "pants".
+
+    A trailing model number is allowed too, because product names run straight
+    into them: "galaxy s" has to reach "Galaxy S24", or a Samsung phone finds
+    no keyword at all and falls through to the brand map, which maps samsung to
+    electronics.tv.
     """
     if not needle or not text:
         return False
-    pattern = rf"(?<![a-z0-9]){re.escape(needle)}(?:e?s)?(?![a-z0-9])"
+    pattern = rf"(?<![a-z0-9]){re.escape(needle)}(?:e?s)?\d*(?![a-z0-9])"
     return re.search(pattern, text) is not None
 
 

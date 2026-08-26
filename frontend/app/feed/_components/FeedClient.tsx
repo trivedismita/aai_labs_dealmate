@@ -139,12 +139,23 @@ export function FeedClient({
   function handleSessionExpired() {
     // Slickdeals.net behavior: expired session does NOT redirect, just becomes logged-out
     // Clear local hints and notify header to switch to Login/Sign up
+    // IMPORTANT: dealmate_session is HttpOnly — JS cannot delete it via document.cookie.
+    // We must call logout API so server clears HttpOnly cookie, otherwise we end up with
+    // session cookie present but csrf cookie missing → CSRF_FAILED on next mutating request.
     try {
       window.localStorage.removeItem('dealmate.profile.v1');
     } catch {}
     try {
-      document.cookie = 'dealmate_session=; Max-Age=0; Path=/; SameSite=Lax';
+      // Clear readable csrf cookie via JS
       document.cookie = 'dealmate_csrf=; Max-Age=0; Path=/; SameSite=Lax';
+      // Also call logout API to clear HttpOnly session cookie server-side
+      const m = document.cookie.match(/(?:^|; )dealmate_csrf=([^;]*)/);
+      const csrf = m ? decodeURIComponent(m[1]) : "";
+      fetch('http://localhost:8000/v1/auth/logout', {
+        method: 'POST',
+        credentials: 'include',
+        headers: csrf ? { 'X-CSRF-Token': csrf } : {},
+      }).catch(() => {});
     } catch {}
     try {
       window.dispatchEvent(new CustomEvent('dealmate:auth-changed'));

@@ -13,15 +13,25 @@ interface ParsedChipsProps {
   confidence: AlertConfidence;
   onRemoveAttribute: (attr: string) => void;
   onClearCategory: () => void;
+  onClearBrand?: () => void;
   onPriceChange: (price: number | null) => void;
 }
 
-export function ParsedChips({ parsed, confidence, onRemoveAttribute, onClearCategory, onPriceChange }: ParsedChipsProps) {
+export function ParsedChips({
+  parsed,
+  confidence,
+  onRemoveAttribute,
+  onClearCategory,
+  onClearBrand,
+  onPriceChange,
+}: ParsedChipsProps) {
   const hasAny = parsed.category || parsed.attributes.length > 0 || parsed.max_price != null || parsed.brand;
 
   if (!hasAny) {
     return (
-      <p className="text-xs text-ink-tertiary">Type a product name to see how we understand it — e.g. brand, category, max price.</p>
+      <p className="text-xs text-ink-tertiary">
+        Type a product name to see how we understand it — e.g. brand, category, max price.
+      </p>
     );
   }
 
@@ -52,7 +62,15 @@ export function ParsedChips({ parsed, confidence, onRemoveAttribute, onClearCate
         </button>
       ))}
       {parsed.brand && (
-        <span className="glass rounded-full px-3 py-1 text-xs font-medium">{parsed.brand}</span>
+        <button
+          type="button"
+          onClick={() => onClearBrand?.()}
+          className="glass flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium"
+        >
+          <span className={`h-2 w-2 rounded-full ${dotColor(confidence.brand ?? 0)}`} />
+          {parsed.brand}
+          <span className="text-ink-tertiary">×</span>
+        </button>
       )}
       <span className="glass flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium">
         <span className={`h-2 w-2 rounded-full ${dotColor(confidence.max_price)}`} />

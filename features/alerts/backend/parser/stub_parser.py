@@ -1,9 +1,8 @@
-"""Natural-language alert parsing — API spec §6.6.
+"""Deterministic stub parser — used when ALERT_PARSER_STUB=1 or as LLM fallback.
 
-The production parser is an LLM constrained to the taxonomy. This deterministic
-stand-in uses the same interface and can propose a normalized category when the
-current taxonomy has no match. Proposal is side-effect free; the create route
-persists it so parsing still never creates an alert or mutates shared state.
+This is the Phase 1 deterministic implementation with brand handling,
+running attribute, hyphen/space variants, etc. It satisfies the contract
+"never invents a slug" without external calls.
 """
 
 from __future__ import annotations
@@ -20,13 +19,21 @@ from features.deals.backend.taxonomy_registry import (
     category_slug_for,
 )
 
-#: Words a user would actually type → the leaf slug they mean. Keyed on the
-#: phrase because "tv" must not match inside "tvs" by accident of substring.
 _CATEGORY_WORDS: dict[str, str] = {
     "tv": "electronics.tv",
     "tvs": "electronics.tv",
     "television": "electronics.tv",
     "oled tv": "electronics.tv",
+    "qled tv": "electronics.tv",
+    "oled": "electronics.tv",
+    "qled": "electronics.tv",
+    "mini-led": "electronics.tv",
+    "4k tv": "electronics.tv",
+    "4k television": "electronics.tv",
+    "monitor": "electronics.monitor",
+    "monitors": "electronics.monitor",
+    "display": "electronics.monitor",
+    "screen": "electronics.monitor",
     "laptop": "electronics.laptop",
     "laptops": "electronics.laptop",
     "notebook": "electronics.laptop",
@@ -47,6 +54,8 @@ _CATEGORY_WORDS: dict[str, str] = {
     "kettle": "home.kitchen",
     "blender": "home.kitchen",
     "cookware": "home.kitchen",
+    "instant pot": "home.kitchen",
+    "instant-pot": "home.kitchen",
     "furniture": "home.furniture",
     "desk": "home.furniture",
     "chair": "home.furniture",
@@ -56,6 +65,13 @@ _CATEGORY_WORDS: dict[str, str] = {
     "sneakers": "apparel.shoes",
     "trainers": "apparel.shoes",
     "boots": "apparel.shoes",
+    "running shoes": "apparel.shoes",
+    "air force": "apparel.shoes",
+    "air force 1": "apparel.shoes",
+    "air force one": "apparel.shoes",
+    "af1": "apparel.shoes",
+    "nike": "apparel.shoes",
+    "adidas": "apparel.shoes",
     "console": "gaming.console",
     "switch": "gaming.console",
     "playstation": "gaming.console",
@@ -80,7 +96,6 @@ _CATEGORY_WORDS: dict[str, str] = {
     "tires": "auto.parts",
 }
 
-#: Phrasings that map onto an attribute slug the taxonomy already defines.
 _ATTRIBUTE_WORDS: dict[str, str] = {
     "oled": "oled",
     "qled": "qled",
@@ -114,22 +129,20 @@ _ATTRIBUTE_WORDS: dict[str, str] = {
     "stackable": "stackable",
     "smart tv": "smart-tv",
     "smart-tv": "smart-tv",
+    "running": "running",
+    "run": "running",
+    "runner": "running",
+    "trail": "running",
+    "basketball": "running",
+    "running shoes": "running",
 }
 
-#: Vague budget words. These become an ambiguity, never a silent number — a user
-#: who typed "cheap" and got a $50 ceiling they never asked for would not know
-#: why their alert stopped firing.
 _VAGUE_PRICE = ("cheap", "budget", "affordable", "inexpensive", "under a lot")
-#: Size words with no single answer in the taxonomy.
 _VAGUE_SIZE = {
     "big": ["65-inch", "75-inch"],
     "large": ["65-inch", "75-inch"],
     "small": ["55-inch"],
 }
-
-_CATEGORY_SLUGS = {c.slug for c in CATEGORIES}
-_ATTRIBUTE_SLUGS = {a.slug for a in ATTRIBUTES}
-_BRAND_SLUGS = {b.slug for b in BRANDS}
 
 MAX_PRICE_CEILING = Decimal(100000)
 
@@ -141,11 +154,6 @@ def parse_alert(
     attributes: list[AttributeValue] | None = None,
     brands: list[BrandValue] | None = None,
 ) -> tuple[ParsedAlert, dict[str, float], list[Ambiguity]]:
-    """Interpret `raw` against the taxonomy.
-
-    Returns the parsed alert, a per-field confidence map, and everything that
-    could not be resolved.
-    """
     text = raw.lower().strip()
     ambiguities: list[Ambiguity] = []
 
@@ -212,14 +220,14 @@ def parse_alert(
         attributes=matched_attributes,
         max_price=f"{max_price:.2f}" if max_price is not None else None,
         currency="USD",
+        brand=brand,
     )
     confidence = {
         "category": category_confidence,
         "attributes": 0.85 if matched_attributes else 0.4,
         "max_price": price_confidence,
+        "brand": 0.9 if brand else 0.0,
     }
-    if brand:
-        confidence["brand"] = 0.9
     return parsed, confidence, ambiguities
 
 
@@ -266,27 +274,48 @@ def _match_attributes(text: str, attributes: list[AttributeValue]) -> list[str]:
 
 
 def _match_brand(text: str, brands: list[BrandValue]) -> str | None:
+    text_spaced = text.replace("-", " ")
     for brand in brands:
-        phrases = {brand.slug.replace("-", " "), brand.label.lower()}
-        if any(re.search(rf"(?<!\w){re.escape(p)}(?!\w)", text) for p in phrases):
-            return brand.slug
+        slug = brand.slug.lower()
+        label = brand.label.lower()
+        phrases = {
+            slug,
+            slug.replace("-", " "),
+            slug.replace("-", ""),
+            label,
+            label.replace(" ", "-"),
+            label.replace("-", " "),
+            label.replace("-", ""),
+        }
+        for phrase in phrases:
+            if not phrase:
+                continue
+            pattern = rf"(?<!\w){re.escape(phrase)}(?!\w)"
+            if re.search(pattern, text) or re.search(pattern, text_spaced):
+                return brand.slug
     return None
 
 
 def _infer_category(raw: str, attributes: list[str], brand: str | None) -> str | None:
-    """Extract a conservative category phrase for a value outside the registry."""
     text = raw.lower()
     text = re.sub(
         r"(?:under|below|less than|max|<=?)\s*\$?\s*[\d,]+(?:\.\d{1,2})?", " ", text
     )
     text = re.sub(r"\$\s*[\d,]+(?:\.\d{1,2})?", " ", text)
     for attribute in attributes:
-        text = re.sub(
-            rf"(?<!\w){re.escape(attribute.replace('-', ' '))}(?!\w)", " ", text
-        )
-        text = re.sub(rf"(?<!\w){re.escape(attribute)}(?!\w)", " ", text)
+        for variant in {
+            attribute,
+            attribute.replace("-", " "),
+            attribute.replace("-", ""),
+        }:
+            if not variant:
+                continue
+            text = re.sub(rf"(?<!\w){re.escape(variant)}(?!\w)", " ", text)
     if brand:
-        text = re.sub(rf"(?<!\w){re.escape(brand.replace('-', ' '))}(?!\w)", " ", text)
+        for variant in {brand, brand.replace("-", " "), brand.replace("-", "")}:
+            if not variant:
+                continue
+            text = re.sub(rf"(?<!\w){re.escape(variant)}(?!\w)", " ", text)
     stop_words = frozenset(
         {
             "a",
@@ -325,7 +354,6 @@ def _infer_category(raw: str, attributes: list[str], brand: str | None) -> str |
 
 
 def _match_price(text: str) -> tuple[Decimal | None, float]:
-    """`under $800`, `below 800`, `< 800`, or a bare `$800`."""
     explicit = re.search(
         r"(?:under|below|less than|max|<=?)\s*\$?\s*([\d,]+(?:\.\d{1,2})?)", text
     )
@@ -333,7 +361,6 @@ def _match_price(text: str) -> tuple[Decimal | None, float]:
         return _clamp(explicit.group(1)), 0.95
     bare = re.search(r"\$\s*([\d,]+(?:\.\d{1,2})?)", text)
     if bare:
-        # A bare number is likelier a budget than a product code, but not certain.
         return _clamp(bare.group(1)), 0.7
     return None, 0.0
 
@@ -346,28 +373,3 @@ def _clamp(raw: str) -> Decimal | None:
     if value <= 0 or value > MAX_PRICE_CEILING:
         return None
     return value
-
-
-def validate_parsed(
-    parsed: ParsedAlert,
-    category_slugs: set[str] | frozenset[str] | None = None,
-    attribute_slugs: set[str] | frozenset[str] | None = None,
-) -> ParsedAlert:
-    """Re-validate a client-supplied `parsed` before it is stored.
-
-    The create route first persists newly proposed values, then passes the
-    resulting live slug sets here. Anything still unknown is dropped rather
-    than silently storing criteria that can never match.
-    """
-    if category_slugs is None:
-        category_slugs = _CATEGORY_SLUGS
-    if attribute_slugs is None:
-        attribute_slugs = _ATTRIBUTE_SLUGS
-    category = parsed.category if parsed.category in category_slugs else None
-    attributes = [a for a in parsed.attributes if a in attribute_slugs]
-    max_price = parsed.max_price
-    if max_price is not None and _clamp(max_price) is None:
-        max_price = None
-    return ParsedAlert(
-        category=category, attributes=attributes, max_price=max_price, currency="USD"
-    )

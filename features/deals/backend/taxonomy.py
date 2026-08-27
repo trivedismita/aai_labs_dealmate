@@ -84,6 +84,7 @@ _TOP_LEVEL = [
 
 _LEAVES = [
     ("electronics.tv", "TV"),
+    ("electronics.monitor", "Monitor"),
     ("electronics.laptop", "Laptop"),
     ("electronics.audio", "Audio"),
     ("electronics.phone", "Phone"),

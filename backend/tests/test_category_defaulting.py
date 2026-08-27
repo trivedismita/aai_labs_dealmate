@@ -68,7 +68,7 @@ SUBSTRING_TRAPS = [
 
 @pytest.mark.parametrize("title,bad_brand,bad_category", SUBSTRING_TRAPS)
 def test_brand_matching_is_whole_word(title, bad_brand, bad_category):
-    """"lg" is inside Colgate; "hp" is inside toothpaste. Neither is a brand."""
+    """ "lg" is inside Colgate; "hp" is inside toothpaste. Neither is a brand."""
     brand = enhanced_brand_extraction(title)
     assert brand != bad_brand
 
@@ -151,7 +151,7 @@ POLYSEMOUS_KEYWORDS = [
     ("Rowenta Steam Iron for Clothes", "home.appliance"),
     # "monitor" is nursery equipment as well as a display
     ("Infant Optics Baby Monitor DXR-8", "baby.gear"),
-    ('Samsung 27" Curved Gaming Monitor', "electronics.accessory"),
+    ('Samsung 27" Curved Gaming Monitor', "electronics.monitor"),
 ]
 
 
@@ -169,7 +169,7 @@ def test_polysemous_keywords_resolve_to_the_right_sense(title, expected):
     ],
 )
 def test_dosage_units_attached_to_their_number_still_match(title, expected):
-    """"65mg" is one token, so the digit blocked the boundary before "mg" and
+    """ "65mg" is one token, so the digit blocked the boundary before "mg" and
     the supplement had no evidence of being one."""
     assert classify_category(title).slug == expected
 
@@ -338,7 +338,7 @@ def test_candy_gummies_and_supplement_gummies_are_separated(title, expected):
     ],
 )
 def test_an_oled_laptop_is_not_a_television(title, expected):
-    """"ASUS Zenbook 14 OLED" matched only "oled" and classified as a TV, so
+    """ "ASUS Zenbook 14 OLED" matched only "oled" and classified as a TV, so
     the laptop model families have to be named."""
     assert classify_category(title).slug == expected
 

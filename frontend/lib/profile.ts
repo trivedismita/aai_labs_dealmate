@@ -209,12 +209,12 @@ export function buildProfile(partial: Partial<TasteProfile>): TasteProfile {
 export function isProfileComplete(profile: Pick<TasteProfile, 'categories' | 'priceMin' | 'priceMax' | 'merchants'>) {
   const priceError = validatePriceRange(profile.priceMin, profile.priceMax);
   const hasValidPrice = priceError === null;
-  const hasValidCats = profile.categories.length >= 1 && profile.categories.every((c) => isValidCategorySlug(c));
+  // Allow 0 categories/merchants for default/null view per user request
+  const hasValidCats = profile.categories.every((c) => isValidCategorySlug(c));
   const hasValidMerch =
-    (profile as TasteProfile).merchants?.length >= 1 &&
+    !(profile as TasteProfile).merchants ||
     (profile as TasteProfile).merchants.every((m) => isValidMerchantId(m));
-  // Relaxed: require 1+ category (was 3) per user request
-  return hasValidCats && hasValidPrice && hasValidMerch;
+  return hasValidPrice && hasValidCats && hasValidMerch;
 }
 
 // Detailed validation for UI error messages — returns map of field -> error
@@ -229,9 +229,8 @@ export function validateProfile(profile: TasteProfile): Record<string, string> {
     errors.displayName = 'Display name must be 1-50 characters.';
   }
 
-  if (profile.categories.length < 1) {
-    errors.categories = 'Pick at least 1 category to personalize your feed.';
-  } else {
+  // Categories optional — 0 means default feed
+  {
     const invalidCat = profile.categories.find((c) => !isValidCategorySlug(c));
     if (invalidCat) errors.categories = `Invalid category: ${invalidCat}`;
   }
@@ -239,9 +238,8 @@ export function validateProfile(profile: TasteProfile): Record<string, string> {
   const priceErr = validatePriceRange(profile.priceMin, profile.priceMax);
   if (priceErr) errors.price = priceErr;
 
-  if (!profile.merchants || profile.merchants.length < 1) {
-    errors.merchants = 'Choose at least one store.';
-  } else {
+  // Merchants optional
+  if (profile.merchants && profile.merchants.length > 0) {
     const invalidMerch = profile.merchants.find((m) => !isValidMerchantId(m));
     if (invalidMerch) errors.merchants = `Invalid merchant: ${invalidMerch}`;
   }

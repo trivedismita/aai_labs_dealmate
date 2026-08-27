@@ -330,17 +330,14 @@ export function ProfileForm({ mode }: ProfileFormProps) {
   };
 
   const [aiSuggestedAttrs, setAiSuggestedAttrs] = useState<string[] | null>(null);
-  const [aiReason, setAiReason] = useState<string>('');
   const [aiLoading, setAiLoading] = useState(false);
 
-  // AI suggested attributes: only show when category selected, closely related
   useEffect(() => {
     let cancelled = false;
     const timeout = setTimeout(async () => {
       if (profile.categories.length === 0) {
         if (!cancelled) {
-          setAiSuggestedAttrs([]); // empty until category selected
-          setAiReason('Select a category to see closely related attributes');
+          setAiSuggestedAttrs([]);
         }
         return;
       }
@@ -351,22 +348,20 @@ export function ProfileForm({ mode }: ProfileFormProps) {
           cache: 'no-store',
           credentials: 'include',
         });
-        if (!res || !res.ok) throw new Error(`AI suggest failed ${res?.status ?? 'offline'}`);
-        const data = await res.json().catch(() => null) as { suggested_attributes: { slug: string; label: string }[]; reason: string } | null;
-        if (!data) throw new Error('AI suggest failed');
+        if (!res || !res.ok) throw new Error(`suggest failed ${res?.status ?? 'offline'}`);
+        const data = await res.json().catch(() => null) as { suggested_attributes: { slug: string; label: string }[] } | null;
+        if (!data) throw new Error('suggest failed');
         if (cancelled) return;
         const slugs = (data.suggested_attributes || []).map((a) => a.slug.toLowerCase());
         setAiSuggestedAttrs(slugs);
-        setAiReason(data.reason || '');
       } catch {
         if (!cancelled) {
           setAiSuggestedAttrs(null);
-          setAiReason('AI endpoint offline — using local relevance map');
         }
       } finally {
         if (!cancelled) setAiLoading(false);
       }
-    }, 400); // debounce 400ms when user toggles categories quickly
+    }, 400);
     return () => {
       cancelled = true;
       clearTimeout(timeout);
@@ -436,10 +431,7 @@ export function ProfileForm({ mode }: ProfileFormProps) {
 
   function validateStep(currentStep: number): string | null {
     if (currentStep === 1) {
-      // Relaxed: require ≥1 category (user asked to remove 3-minimum)
-      if (profile.categories.length < 1) {
-        return 'Pick at least 1 category to personalize your feed.';
-      }
+      // User wants no mandatory category — allow 0 to get default feed
       const invalidAttr = profile.attributes.find((a) => !a || a.trim().length === 0);
       if (invalidAttr !== undefined) {
         return 'Remove empty attributes.';
@@ -449,11 +441,10 @@ export function ProfileForm({ mode }: ProfileFormProps) {
     if (currentStep === 2) {
       const priceErr = validatePriceRange(profile.priceMin, profile.priceMax);
       if (priceErr) return priceErr;
-      if (profile.merchants.length < 1) return 'Choose at least one store.';
+      // Allow 0 merchants as well for default view — was required before
       return null;
     }
     if (currentStep === 3) {
-      // Weekly digest & timezone — validate timezone if opted in
       if (profile.digestOptIn && !isValidTimezone(profile.timezone)) {
         return 'Select a valid timezone for the weekly digest.';
       }
@@ -489,10 +480,9 @@ export function ProfileForm({ mode }: ProfileFormProps) {
       validationErrors.email = 'Enter a valid email address.';
     }
 
-    // In onboarding, we already gated by step, but final check needs 3 cats + merchants + price
     if (!isProfileComplete(profile)) {
       const firstErr = Object.values(validationErrors)[0];
-      setError(firstErr || 'Complete all 3 steps: 3+ categories, a valid budget, and at least one merchant.');
+      setError(firstErr || 'Pick at least one category, set a price range, and choose at least one store.');
       setMessage('');
       return;
     }
@@ -556,7 +546,7 @@ export function ProfileForm({ mode }: ProfileFormProps) {
           localStorage.setItem('dealmate:taste-updated-at', String(Date.now()));
         } catch {}
       }
-      setMessage(digestError ? `Taste profile saved. ${digestError}` : 'Taste profile and digest preference saved.');
+      setMessage(digestError ? `Profile saved. ${digestError}` : 'Profile saved.');
       if (mode === 'onboarding') {
         router.refresh();
         router.push('/feed');
@@ -565,9 +555,9 @@ export function ProfileForm({ mode }: ProfileFormProps) {
       }
     } catch (e) {
       saveProfile(profile);
-      const msg = e instanceof Error ? e.message : 'Unable to save taste profile.';
+      const msg = e instanceof Error ? e.message : 'Unable to save profile.';
       if (msg.includes('Taste save failed') || msg.includes('Unable')) {
-        setError(msg + ' — saved locally, showing personalized feed.');
+        setError(msg + ' — saved locally.');
         if (mode === 'onboarding') router.push('/feed');
       } else {
         setError(msg);
@@ -601,7 +591,7 @@ export function ProfileForm({ mode }: ProfileFormProps) {
 
   async function handleRecompute() {
     setError('');
-    setMessage('Refreshing your ranking…');
+    setMessage('Refreshing your feed…');
     try {
       const csrf = getCsrfToken();
       const res = await safeFetch(buildApiUrl('/v1/users/me/taste/recompute'), {
@@ -609,13 +599,13 @@ export function ProfileForm({ mode }: ProfileFormProps) {
         headers: csrf ? { 'X-CSRF-Token': csrf } : {},
         credentials: 'include',
       });
-      if (!res) throw new Error('Backend unreachable — could not recompute.');
+      if (!res) throw new Error('Could not refresh — try again.');
       const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data?.error?.message || `Recompute failed (${res.status})`);
+      if (!res.ok) throw new Error(data?.error?.message || `Refresh failed (${res.status})`);
       setMessage(
         data.vector_updated
-          ? 'Ranking refreshed from your recent saves and votes.'
-          : 'Nothing to refresh yet — save the profile first.',
+          ? 'Your feed is up to date.'
+          : 'Nothing to refresh yet — save your profile first.',
       );
       if (data.vector_updated && typeof window !== 'undefined') {
         window.dispatchEvent(new CustomEvent('dealmate:taste-updated'));
@@ -626,11 +616,10 @@ export function ProfileForm({ mode }: ProfileFormProps) {
       }
     } catch (e) {
       setMessage('');
-      setError(e instanceof Error ? e.message : 'Could not refresh the ranking.');
+      setError(e instanceof Error ? e.message : 'Could not refresh your feed.');
     }
   }
 
-  // Profile mode: keep single-page edit but now with same PUT on save — closer to mock's Profile
   if (mode === 'profile') {
     return (
       <main className="mx-auto w-full max-w-[1080px] px-4 py-8 md:px-6 md:py-12">
@@ -652,8 +641,8 @@ export function ProfileForm({ mode }: ProfileFormProps) {
         <section className="glass glass-edge rounded-[28px] p-5 md:p-8">
           <div className="flex flex-wrap items-start justify-between gap-4">
             <div>
-              <p className="text-sm font-semibold uppercase tracking-[0.22em] text-fb">Profile</p>
-              <h1 className="mt-2 font-display text-[40px] font-bold leading-none tracking-tight text-ink md:text-[52px]">Taste profile</h1>
+              <h1 className="mt-2 font-display text-[40px] font-bold leading-none tracking-tight text-ink md:text-[52px]">Your profile</h1>
+              <p className="mt-3 text-[15px] leading-7 text-ink-secondary">Update what you like and where you shop.</p>
             </div>
           </div>
 
@@ -692,7 +681,7 @@ export function ProfileForm({ mode }: ProfileFormProps) {
 
             <section className="rounded-3xl bg-white/70 p-4 md:p-5">
               <h2 className="font-display text-2xl font-semibold text-ink">Categories</h2>
-              <p className="mt-1 text-sm text-ink-secondary">Top-level only — like Slickdeals. Pick <span className="font-semibold">Electronics</span> to get all electronics including Laptop, TV, etc. Laptop lives under Electronics automatically.</p>
+              <p className="mt-1 text-sm text-ink-secondary">Pick the categories you care about.</p>
               <div className="mt-4 flex flex-wrap gap-2">
                 {(topLevelOptions.length > 0 ? topLevelOptions.filter((t) => t.id !== 'custom') : [
                   { id: 'electronics', label: 'Electronics' },
@@ -773,7 +762,7 @@ export function ProfileForm({ mode }: ProfileFormProps) {
               </div>
               <div className="mt-3 flex flex-wrap gap-2">
                 {profile.categories
-                  .filter((c) => !categoryOptions.some((opt) => opt.id.toLowerCase() === c.toLowerCase()))
+                  .filter((c) => !categoryOptions.some((opt) => opt.id.toLowerCase() === c.toLowerCase()) && !topLevelOptions.some((opt) => opt.id.toLowerCase() === c.toLowerCase()))
                   .map((c) => (
                     <button
                       key={c}
@@ -785,19 +774,21 @@ export function ProfileForm({ mode }: ProfileFormProps) {
                     </button>
                   ))}
               </div>
-              <p className="mt-3 text-xs text-ink-secondary">{profile.categories.length} selected {profile.categories.length >= 1 ? '✓ complete' : '(need 1+)'}</p>
+              <div className="mt-3 flex items-center gap-3">
+                <p className="text-xs text-ink-secondary">{profile.categories.length} selected {profile.categories.length === 0 ? '(default feed)' : ''}</p>
+                {profile.categories.length > 0 && (
+                  <button type="button" onClick={() => updateProfile({ categories: [] })} className="text-xs font-semibold text-ink-secondary underline hover:text-fb">
+                    Clear all
+                  </button>
+                )}
+              </div>
             </section>
 
             <section className="rounded-3xl bg-white/70 p-4 md:p-5">
               <h2 className="font-display text-2xl font-semibold text-ink">Attributes</h2>
-              <p className="mt-1 text-sm text-ink-secondary">
-                {profile.categories.length === 0
-                  ? 'Select a category first — AI will suggest closely related attributes.'
-                  : 'AI suggestions refresh based on your categories. Click to select.'}
-              </p>
               <div className="mt-3 flex flex-wrap gap-2">
                 {profile.attributes.length === 0 ? (
-                  <span className="text-sm text-ink-secondary">No attributes yet — try “wireless”.</span>
+                  <span className="text-sm text-ink-secondary">No attributes selected.</span>
                 ) : (
                   profile.attributes.map((a) => (
                     <button
@@ -811,42 +802,28 @@ export function ProfileForm({ mode }: ProfileFormProps) {
                   ))
                 )}
               </div>
-              <div className="mt-3">
-                <p className="mb-2 flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-ink-secondary">
-                  <span>AI Suggestions (live){profile.categories.length > 0 ? ` — based on ${profile.categories.map((c) => getCategoryLabel(c)).join(', ')}` : ''}</span>
-                  {aiLoading && <span className="h-3 w-3 animate-spin rounded-full border-2 border-fb border-t-transparent" aria-label="Loading AI suggestions" />}
-                </p>
-                {aiReason && <p className="mb-2 text-[11px] text-ink-tertiary">{aiReason}</p>}
-                <div className="flex flex-wrap gap-1">
-                  {filteredAttributeOptions.map((a) => {
-                    const lower = a.toLowerCase();
-                    const selected = profile.attributes.map((x) => x.toLowerCase()).includes(lower);
-                    return (
-                      <button
-                        key={a}
-                        type="button"
-                        disabled={selected}
-                        onClick={() => {
-                          if (!selected) updateProfile({ attributes: [...profile.attributes, lower] });
-                        }}
-                        className={
-                          selected
-                            ? 'rounded-full bg-fb-light px-2.5 py-1 text-xs font-semibold text-fb opacity-60'
-                            : 'rounded-full border border-border bg-white px-2.5 py-1 text-xs font-semibold text-ink hover:border-fb/40'
-                        }
-                      >
-                        + {a}
-                      </button>
-                    );
-                  })}
-                  {filteredAttributeOptions.length === 0 && !aiLoading && (
-                    <span className="text-xs text-ink-secondary">
-                      {profile.categories.length === 0
-                        ? 'No category selected — pick a category above to see AI suggestions closely related to it.'
-                        : 'No relevant attributes for selected categories — you can still type any custom attribute above.'}
-                    </span>
-                  )}
-                </div>
+              <div className="mt-4 flex flex-wrap gap-1.5">
+                {filteredAttributeOptions.map((a) => {
+                  const lower = a.toLowerCase();
+                  const selected = profile.attributes.map((x) => x.toLowerCase()).includes(lower);
+                  return (
+                    <button
+                      key={a}
+                      type="button"
+                      disabled={selected}
+                      onClick={() => {
+                        if (!selected) updateProfile({ attributes: [...profile.attributes, lower] });
+                      }}
+                      className={
+                        selected
+                          ? 'rounded-full bg-fb-light px-2.5 py-1 text-xs font-semibold text-fb opacity-60'
+                          : 'rounded-full border border-border bg-white px-2.5 py-1 text-xs font-semibold text-ink hover:border-fb/40'
+                      }
+                    >
+                      {a} {selected ? '✓' : '+'}
+                    </button>
+                  );
+                })}
               </div>
             </section>
 
@@ -854,26 +831,34 @@ export function ProfileForm({ mode }: ProfileFormProps) {
               <h2 className="font-display text-2xl font-semibold text-ink">Budget</h2>
               <div className="mt-4 grid gap-4 sm:grid-cols-2">
                 <label className="grid gap-1.5 text-sm font-semibold text-ink">
-                  Min price
-                  <input
-                    type="number"
-                    min={0}
-                    max={100000}
-                    value={profile.priceMin}
-                    onChange={(event) => updateProfile({ priceMin: Number(event.target.value) })}
-                    className="h-11 rounded-2xl border border-border bg-white px-3 text-sm outline-none focus:border-fb"
-                  />
+                  Min
+                  <div className="relative">
+                    <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-sm text-ink-secondary">$</span>
+                    <input
+                      type="number"
+                      min={0}
+                      max={100000}
+                      value={profile.priceMin}
+                      onChange={(event) => updateProfile({ priceMin: Number(event.target.value) })}
+                      className="h-11 w-full rounded-2xl border border-border bg-white pl-6 pr-3 text-sm outline-none focus:border-fb"
+                      placeholder="0"
+                    />
+                  </div>
                 </label>
                 <label className="grid gap-1.5 text-sm font-semibold text-ink">
-                  Max price
-                  <input
-                    type="number"
-                    min={1}
-                    max={100000}
-                    value={profile.priceMax}
-                    onChange={(event) => updateProfile({ priceMax: Number(event.target.value) })}
-                    className="h-11 rounded-2xl border border-border bg-white px-3 text-sm outline-none focus:border-fb"
-                  />
+                  Max
+                  <div className="relative">
+                    <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-sm text-ink-secondary">$</span>
+                    <input
+                      type="number"
+                      min={1}
+                      max={100000}
+                      value={profile.priceMax}
+                      onChange={(event) => updateProfile({ priceMax: Number(event.target.value) })}
+                      className="h-11 w-full rounded-2xl border border-border bg-white pl-6 pr-3 text-sm outline-none focus:border-fb"
+                      placeholder="100"
+                    />
+                  </div>
                 </label>
               </div>
               {(() => {
@@ -893,11 +878,11 @@ export function ProfileForm({ mode }: ProfileFormProps) {
                   </button>
                 ))}
               </div>
-              <p className="mt-3 text-xs text-ink-secondary">MVP uses USD only.</p>
             </section>
 
             <section className="rounded-3xl bg-white/70 p-4 md:p-5">
               <h2 className="font-display text-2xl font-semibold text-ink">Merchants</h2>
+              <p className="mt-1 text-sm text-ink-secondary">Pick your favorite stores.</p>
               <div className="mt-4 flex flex-wrap gap-2">
                 {merchantOptions.map((merchant) => {
                   const selected = profile.merchants.includes(merchant.id);
@@ -929,12 +914,9 @@ export function ProfileForm({ mode }: ProfileFormProps) {
                 type="button"
                 onClick={handleRecompute}
                 className="rounded-full border border-border bg-white px-6 py-3 text-sm font-bold text-ink hover:border-fb/40"
-                // §F5: the nudge job runs nightly. This folds recent saves and
-                // votes into the ranking now, so the behavioural loop is
-                // visible without waiting for 02:00 UTC.
-                title="Fold your recent saves and votes into the feed ranking now"
+                title="Refresh your feed"
               >
-                Refresh my ranking
+                Refresh my feed
               </button>
             </div>
           </form>
@@ -985,8 +967,8 @@ export function ProfileForm({ mode }: ProfileFormProps) {
           {step === 1 && (
             <>
               <section className="rounded-3xl bg-white/70 p-4 md:p-5">
-                <h2 className="font-display text-2xl font-semibold text-ink">Step 1 — Categories</h2>
-                <p className="mt-1 text-sm text-ink-secondary">Top-level only — like Slickdeals. Pick Electronics to automatically include Laptop, TV, etc.</p>
+                <h2 className="font-display text-2xl font-semibold text-ink">Categories</h2>
+                <p className="mt-1 text-sm text-ink-secondary">Pick the categories you care about.</p>
                 <div className="mt-4 flex flex-wrap gap-2">
                   {(topLevelOptions.length > 0 ? topLevelOptions.filter((t) => t.id !== 'custom') : [
                     { id: 'electronics', label: 'Tech & Electronics' },
@@ -1046,7 +1028,7 @@ export function ProfileForm({ mode }: ProfileFormProps) {
                       }
                     }}
                     className="h-11 flex-1 rounded-2xl border border-border bg-white px-3 text-sm outline-none focus:border-fb"
-                    placeholder="Add any category, e.g. my custom stuff"
+                    placeholder="Add any category"
                   />
                   <button
                     type="button"
@@ -1065,7 +1047,7 @@ export function ProfileForm({ mode }: ProfileFormProps) {
                 </div>
                 <div className="mt-3 flex flex-wrap gap-2">
                   {profile.categories
-                    .filter((c) => !categoryOptions.some((opt) => opt.id.toLowerCase() === c.toLowerCase()))
+                    .filter((c) => !categoryOptions.some((opt) => opt.id.toLowerCase() === c.toLowerCase()) && !topLevelOptions.some((opt) => opt.id.toLowerCase() === c.toLowerCase()))
                     .map((c) => (
                       <button
                         key={c}
@@ -1077,18 +1059,20 @@ export function ProfileForm({ mode }: ProfileFormProps) {
                       </button>
                     ))}
                 </div>
-                <p className="mt-3 text-xs text-ink-secondary">{profile.categories.length} selected {profile.categories.length >= 1 ? '✓ complete' : '(need 1+)'}</p>
+                <div className="mt-3 flex items-center gap-3">
+                  <p className="text-xs text-ink-secondary">{profile.categories.length} selected {profile.categories.length === 0 ? '(default feed)' : ''}</p>
+                  {profile.categories.length > 0 && (
+                    <button type="button" onClick={() => updateProfile({ categories: [] })} className="text-xs font-semibold text-ink-secondary underline hover:text-fb">
+                      Clear all
+                    </button>
+                  )}
+                </div>
               </section>
               <section className="rounded-3xl bg-white/70 p-4 md:p-5">
                 <h2 className="font-display text-xl font-semibold text-ink">Attributes</h2>
-                <p className="mt-1 text-sm text-ink-secondary">
-                  {profile.categories.length === 0
-                    ? 'Select a category first — AI suggests closely related attributes.'
-                    : 'AI suggestions refresh when you change categories. Click to select.'}
-                </p>
                 <div className="mt-3 flex flex-wrap gap-2">
                   {profile.attributes.length === 0 ? (
-                    <span className="text-sm text-ink-secondary">Selected attributes show as chips. Try “wireless” then Enter.</span>
+                    <span className="text-sm text-ink-secondary">No attributes selected.</span>
                   ) : (
                     profile.attributes.map((a) => (
                       <button
@@ -1102,42 +1086,28 @@ export function ProfileForm({ mode }: ProfileFormProps) {
                     ))
                   )}
                 </div>
-                <div className="mt-3">
-                  <p className="mb-2 flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-ink-secondary">
-                    <span>AI Suggestions (live){profile.categories.length > 0 ? ` — based on ${profile.categories.map((c) => getCategoryLabel(c)).join(', ')}` : ''} — refreshes when you change categories</span>
-                    {aiLoading && <span className="h-3 w-3 animate-spin rounded-full border-2 border-fb border-t-transparent" aria-label="Loading AI suggestions" />}
-                  </p>
-                  {aiReason && <p className="mb-2 text-[11px] text-ink-tertiary">{aiReason}</p>}
-                  <div className="flex flex-wrap gap-1">
-                    {filteredAttributeOptions.map((a) => {
-                      const lower = a.toLowerCase();
-                      const selected = profile.attributes.map((x) => x.toLowerCase()).includes(lower);
-                      return (
-                        <button
-                          key={a}
-                          type="button"
-                          disabled={selected}
-                          onClick={() => {
-                            if (!selected) updateProfile({ attributes: [...profile.attributes, lower] });
-                          }}
-                          className={
-                            selected
-                              ? 'rounded-full bg-fb-light px-2.5 py-1 text-xs font-semibold text-fb opacity-60'
-                              : 'rounded-full border border-border bg-white px-2.5 py-1 text-xs font-semibold text-ink hover:border-fb/40'
-                          }
-                        >
-                          + {a}
-                        </button>
-                      );
-                    })}
-                    {filteredAttributeOptions.length === 0 && !aiLoading && (
-                      <span className="text-xs text-ink-secondary">
-                        {profile.categories.length === 0
-                          ? 'Select a category above first — AI will suggest attributes closely related to it.'
-                          : 'No closely related attributes for this category — you can still type any custom attribute above.'}
-                      </span>
-                    )}
-                  </div>
+                <div className="mt-4 flex flex-wrap gap-1.5">
+                  {filteredAttributeOptions.map((a) => {
+                    const lower = a.toLowerCase();
+                    const selected = profile.attributes.map((x) => x.toLowerCase()).includes(lower);
+                    return (
+                      <button
+                        key={a}
+                        type="button"
+                        disabled={selected}
+                        onClick={() => {
+                          if (!selected) updateProfile({ attributes: [...profile.attributes, lower] });
+                        }}
+                        className={
+                          selected
+                            ? 'rounded-full bg-fb-light px-2.5 py-1 text-xs font-semibold text-fb opacity-60'
+                            : 'rounded-full border border-border bg-white px-2.5 py-1 text-xs font-semibold text-ink hover:border-fb/40'
+                        }
+                      >
+                        {a} {selected ? '✓' : '+'}
+                      </button>
+                    );
+                  })}
                 </div>
               </section>
             </>
@@ -1146,21 +1116,21 @@ export function ProfileForm({ mode }: ProfileFormProps) {
           {step === 2 && (
             <>
               <section className="rounded-3xl bg-white/70 p-4 md:p-5">
-                <h2 className="font-display text-2xl font-semibold text-ink">Step 2 — Budget and merchants</h2>
-                <div className="mt-4 grid gap-4 sm:grid-cols-3">
+                <h2 className="font-display text-2xl font-semibold text-ink">Budget</h2>
+                <div className="mt-4 grid gap-4 sm:grid-cols-2">
                   <label className="grid gap-1.5 text-sm font-semibold text-ink">
-                    Min price
-                    <input type="number" min={0} max={100000} value={profile.priceMin} onChange={(e) => updateProfile({ priceMin: Number(e.target.value) })} className="h-11 rounded-2xl border border-border bg-white px-3 text-sm outline-none focus:border-fb" />
+                    Min
+                    <div className="relative">
+                      <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-sm text-ink-secondary">$</span>
+                      <input type="number" min={0} max={100000} value={profile.priceMin} onChange={(e) => updateProfile({ priceMin: Number(e.target.value) })} className="h-11 w-full rounded-2xl border border-border bg-white pl-6 pr-3 text-sm outline-none focus:border-fb" placeholder="0" />
+                    </div>
                   </label>
                   <label className="grid gap-1.5 text-sm font-semibold text-ink">
-                    Max price
-                    <input type="number" min={1} max={100000} value={profile.priceMax} onChange={(e) => updateProfile({ priceMax: Number(e.target.value) })} className="h-11 rounded-2xl border border-border bg-white px-3 text-sm outline-none focus:border-fb" />
-                  </label>
-                  <label className="grid gap-1.5 text-sm font-semibold text-ink">
-                    Currency
-                    <select value="USD" disabled className="h-11 rounded-2xl border border-border bg-white px-3 text-sm">
-                      <option>USD</option>
-                    </select>
+                    Max
+                    <div className="relative">
+                      <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-sm text-ink-secondary">$</span>
+                      <input type="number" min={1} max={100000} value={profile.priceMax} onChange={(e) => updateProfile({ priceMax: Number(e.target.value) })} className="h-11 w-full rounded-2xl border border-border bg-white pl-6 pr-3 text-sm outline-none focus:border-fb" placeholder="100" />
+                    </div>
                   </label>
                 </div>
                 {(() => {
@@ -1174,11 +1144,9 @@ export function ProfileForm({ mode }: ProfileFormProps) {
                     </button>
                   ))}
                 </div>
-                <p className="mt-2 text-xs text-ink-secondary">USD only, max $100k. Max must be &gt; min.</p>
               </section>
               <section className="rounded-3xl bg-white/70 p-4 md:p-5">
-                <h2 className="font-display text-xl font-semibold text-ink">Merchants</h2>
-                <p className="mt-1 text-sm text-ink-secondary">Live from merchant allowlist — choose at least one.</p>
+                <h2 className="font-display text-xl font-semibold text-ink">Stores</h2>
                 <div className="mt-4 flex flex-wrap gap-2">
                   {merchantOptions.map((m) => {
                     const sel = profile.merchants.includes(m.id);
@@ -1189,7 +1157,11 @@ export function ProfileForm({ mode }: ProfileFormProps) {
                     );
                   })}
                 </div>
-                <p className="mt-3 text-xs text-ink-secondary">{profile.merchants.length} selected {profile.merchants.length >= 1 ? '✓ complete' : '(need 1+)'}</p>
+                {profile.merchants.length > 0 && (
+                  <button type="button" onClick={() => updateProfile({ merchants: [] })} className="mt-3 text-xs font-semibold text-ink-secondary underline hover:text-fb">
+                    Clear stores
+                  </button>
+                )}
               </section>
             </>
           )}
@@ -1197,15 +1169,15 @@ export function ProfileForm({ mode }: ProfileFormProps) {
           {step === 3 && (
             <>
               <section className="rounded-3xl bg-white/70 p-4 md:p-5">
-                <h2 className="font-display text-2xl font-semibold text-ink">Step 3 — Weekly Digest & Location</h2>
-                <p className="mt-1 text-sm text-ink-secondary">Personal top deals every Monday 9am local time. Duplicate-send protected.</p>
+                <h2 className="font-display text-2xl font-semibold text-ink">Weekly digest</h2>
+                <p className="mt-1 text-sm text-ink-secondary">Get your top deals every Monday at 9am local time.</p>
                 <label className="mt-3 flex items-center gap-3 text-sm font-semibold text-ink">
                   <input type="checkbox" checked={profile.digestOptIn} onChange={(e) => updateProfile({ digestOptIn: e.target.checked })} className="h-5 w-5 rounded border-border text-fb" />
                   Enable weekly digest
                 </label>
                 <div className="mt-4 grid gap-4 sm:grid-cols-2">
                   <label className="grid gap-1.5 text-sm font-semibold text-ink">
-                    Timezone (Location)
+                    Timezone
                     <select value={profile.timezone} onChange={(e) => updateProfile({ timezone: e.target.value })} className="h-11 rounded-2xl border border-border bg-white px-3 text-sm outline-none focus:border-fb">
                       {COMMON_TIMEZONES.map((tz) => (
                         <option key={tz} value={tz}>
@@ -1214,30 +1186,29 @@ export function ProfileForm({ mode }: ProfileFormProps) {
                       ))}
                     </select>
                   </label>
-                  <div className="flex flex-col gap-2">
-                    <span className="rounded-full border border-fb bg-fb-light px-3 py-1.5 text-xs font-semibold text-fb w-fit">Duplicate-send protected</span>
-                    <span className="text-xs text-ink-secondary">Auto: {getLocalTimezone()} — used for 9am scheduling (§6.7).</span>
+                  <div className="flex items-center">
+                    <span className="text-xs text-ink-secondary">Auto-detected: {getLocalTimezone()}</span>
                   </div>
                 </div>
-                <p className="mt-3 text-xs text-ink-secondary">One-click unsubscribe via token — no login required. Timezone is your location for scheduling.</p>
+                <p className="mt-3 text-xs text-ink-secondary">You can unsubscribe anytime with one click.</p>
               </section>
               <section className="rounded-3xl bg-white/70 p-4 md:p-5">
-                <h2 className="font-display text-xl font-semibold text-ink">Preview — why you are seeing this</h2>
+                <h2 className="font-display text-xl font-semibold text-ink">Preview</h2>
                 <div className="mt-3 grid gap-3">
                   {profile.categories.length === 0 ? (
                     <div className="rounded-2xl border border-dashed border-border bg-white/60 p-4 text-sm text-ink-secondary">Pick categories to see preview</div>
                   ) : (
                     <>
                       <div className="rounded-2xl border border-border bg-white p-3">
-                        <div className="text-sm font-semibold text-ink">Preview: {getCategoryLabel(profile.categories[0])} deal — ${profile.priceMax}</div>
-                        <div className="text-xs text-ink-secondary">{profile.merchants[0] ? getMerchantLabel(profile.merchants[0]) : 'Best Buy'} · Why for you</div>
+                        <div className="text-sm font-semibold text-ink">{getCategoryLabel(profile.categories[0])} — under ${profile.priceMax}</div>
+                        <div className="text-xs text-ink-secondary">{profile.merchants[0] ? getMerchantLabel(profile.merchants[0]) : 'Best Buy'}</div>
                         <div className="mt-2 flex flex-wrap gap-1">
                           {profile.categories.slice(0, 2).map((c) => (
                             <span key={c} className="rounded-full bg-fb-light px-2 py-1 text-xs font-semibold text-fb">
                               {getCategoryLabel(c)}
                             </span>
                           ))}
-                          <span className="rounded-full bg-fb-light px-2 py-1 text-xs font-semibold text-fb">Under ${profile.priceMax} USD</span>
+                          <span className="rounded-full bg-fb-light px-2 py-1 text-xs font-semibold text-fb">Under ${profile.priceMax}</span>
                           {profile.attributes.slice(0, 2).map((a) => (
                             <span key={a} className="rounded-full bg-fb-light px-2 py-1 text-xs font-semibold text-fb">
                               {a}
@@ -1267,7 +1238,7 @@ export function ProfileForm({ mode }: ProfileFormProps) {
               </button>
             ) : (
               <button disabled={isSubmitting} className="rounded-full bg-fb px-6 py-3 text-sm font-bold text-white shadow-[0_3px_12px_rgba(8,102,255,0.28)] hover:bg-fb-hover disabled:opacity-65">
-                {isSubmitting ? 'Creating…' : 'Create taste profile'}
+                {isSubmitting ? 'Saving…' : 'Save and continue'}
               </button>
             )}
             <button type="button" onClick={() => router.push('/feed')} className="rounded-full border border-border bg-white px-6 py-3 text-sm font-bold text-ink hover:border-fb/40">

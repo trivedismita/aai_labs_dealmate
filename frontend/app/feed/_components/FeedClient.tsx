@@ -11,7 +11,7 @@ import { getDisplayName, getProfile, saveProfile } from "../../../lib/profile";
 import { fetchMe } from "../../../lib/api";
 import { DealsGrid } from "./DealsGrid";
 import { ForYouTabs } from "./ForYouTabs";
-import { OnboardingBanner, EmptyState } from "./FeedStates";
+import { OnboardingBanner, EmptyState, SavedEmptyState } from "./FeedStates";
 import { AlertsTab } from "./AlertsTab";
 import { SubmitDealModal } from "./SubmitDealModal";
 import { listAlerts, getLastViewed, listAlertMatches, computeNewCount } from "../_lib/alertsApi";
@@ -530,7 +530,9 @@ export function FeedClient({
           )}
         </>
       ) : visible.length === 0 ? (
-        searchQuery.trim() ? (
+        tab === "saved" ? (
+          <SavedEmptyState onBrowse={() => setTab("for_you")} />
+        ) : searchQuery.trim() ? (
           <div className="glass flex flex-col items-center gap-3 rounded-2xl px-6 py-16 text-center">
             <span className="text-4xl" aria-hidden="true">🔍</span>
             <p className="font-display text-lg font-semibold text-ink">No deals found for “{searchQuery.trim()}”</p>

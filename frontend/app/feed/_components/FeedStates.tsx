@@ -43,6 +43,32 @@ export function EmptyState({ onAction }: { onAction?: () => void }) {
   );
 }
 
+export function SavedEmptyState({ onBrowse }: { onBrowse?: () => void }) {
+  return (
+    <div className="glass flex flex-col items-center gap-3 rounded-2xl px-6 py-16 text-center">
+      <span
+        className="flex h-12 w-12 items-center justify-center rounded-full bg-fb-light text-xl text-fb"
+        aria-hidden="true"
+      >
+        ♡
+      </span>
+      <p className="font-display text-lg font-semibold text-ink">Your saved deals will appear here</p>
+      <p className="max-w-sm text-sm leading-relaxed text-ink-secondary">
+        Found a deal worth remembering? Save it and we&apos;ll keep it safe here — no more digging through your feed to find it
+        again.
+      </p>
+      {onBrowse && (
+        <button
+          onClick={onBrowse}
+          className="mt-1 rounded-full bg-fb px-5 py-2 text-[13px] font-semibold text-white hover:bg-fb-hover"
+        >
+          Browse deals
+        </button>
+      )}
+    </div>
+  );
+}
+
 export function ErrorState({ onRetry }: { onRetry?: () => void }) {
   return (
     <div className="glass flex flex-col items-center gap-3 rounded-2xl px-6 py-16 text-center" role="alert">

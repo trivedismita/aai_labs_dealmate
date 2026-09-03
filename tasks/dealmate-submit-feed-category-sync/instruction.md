@@ -90,9 +90,49 @@ curl http://localhost:8000/v1/taxonomy | jq ... pets
 npm --prefix frontend run build
 ```
 
+## Database Schema Requirements
+
+### PG_ENUM_TYPES Definition
+`PG_ENUM_TYPES` in `backend/app/db/enums.py` is a **name-to-enum mapping** (`dict[str, type[Enum]]`), not a set. It contains exactly 9 entries mapping Postgres type names to their corresponding Python Enum classes:
+
+```python
+PG_ENUM_TYPES: dict[str, type[Enum]] = {
+    "deal_status": DealStatus,
+    "source_type": SourceType,
+    "trust_tier": TrustTier,
+    "shipping_kind": ShippingKind,
+    "availability_kind": AvailabilityKind,
+    "event_action": EventAction,
+    "alert_status": AlertStatus,
+    "digest_status": DigestStatus,
+    "image_status": ImageStatus,
+}
+```
+
+### Native Enum Persistence
+Native Postgres enums created via `pg_enum()` persist **member values**, not Python member names. The `pg_enum()` helper in `backend/app/db/enums.py` uses `values_callable=lambda enum_cls: [member.value for member in enum_cls]` to ensure the database stores the string values (e.g., `"extracting"`, `"published"`) rather than the Python attribute names (e.g., `EXTRACTING`, `PUBLISHED`).
+
+### Deals Table Indexes and Constraints
+
+**`deals.fingerprint` requirements:**
+- Must have a **UNIQUE constraint** named `uq_deals_fingerprint` for data integrity (defense-in-depth against duplicates)
+- Must retain a **plain index** named `ix_deals_fingerprint` for backward compatibility and query performance
+- Both the unique constraint and the non-unique index must coexist on the `fingerprint` column
+
+**Composite index requirement:**
+- Must have a composite index on `(submitted_by_user_id, created_at)` named `ix_deals_submitted_by_user_id_created_at`
+- This index supports feed queries filtering by submitting user and sorting by creation time
+
+**Index naming (contractual identifiers):**
+If exact index names are specified in the task or contract, use these exact identifiers:
+- `uq_deals_fingerprint` — unique constraint on `deals.fingerprint`
+- `ix_deals_fingerprint` — plain index on `deals.fingerprint` (retained for backward compat)
+- `ix_deals_submitted_by_user_id_created_at` — composite index on `(submitted_by_user_id, created_at)`
+
 ## Success Criteria
 - New deal appears in feed immediately after submit/publish and is saved + first (boosted).
 - New category from deal appears in `/v1/taxonomy` and in profile/taste creation options without code change.
 - New category from alert appears in category list.
 - Category CRUD works locally (docker postgres) and prod (AWS, same code path using `read_taxonomy`/`sync_taxonomy`).
 - No hardcoded category list blocks new categories in profile validation.
+- Database schema matches requirements: `PG_ENUM_TYPES` is a dict, native enums store values not names, `deals.fingerprint` has both unique constraint and plain index, composite index on `(submitted_by_user_id, created_at)` exists with correct names.
